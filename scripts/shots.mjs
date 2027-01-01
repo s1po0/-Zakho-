@@ -43,6 +43,12 @@ try {
   await p.evaluate(() => window.__zakho.startGame(() => {}));
   await p.waitForFunction(() => window.__zakhoGame?.modelsReady, null, { timeout: 40000 });
   await p.waitForTimeout(2500);
+  // hide the atlas overlay so the WebGL game layer is the only thing on screen
+  await p.evaluate(() => {
+    document.querySelectorAll<HTMLElement>(".app > *").forEach((el) => {
+      if (!el.className || String(el.className).indexOf("z-0") === -1) el.style.display = "none";
+    });
+  });
   await p.screenshot({ path: "shots/game.png" });
   const gameStats = await p.evaluate(() => ({ ...window.__zakho.stats }));
   note("pursuit");
@@ -50,8 +56,11 @@ try {
   await p.waitForTimeout(2400);
   await p.screenshot({ path: "shots/game-pursuit.png" });
   note("close camera");
+  await p.keyboard.down("KeyW");
+  await p.waitForTimeout(1100);
+  await p.keyboard.up("KeyW");
   await p.keyboard.press("KeyC");
-  await p.waitForTimeout(1800);
+  await p.waitForTimeout(1600);
   await p.screenshot({ path: "shots/game-close.png" });
   note(
     `done landmarks=${stats.landmarkBatch.meshesBefore}->${stats.landmarkBatch.meshesAfter} ` +
