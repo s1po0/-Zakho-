@@ -85,6 +85,8 @@ const DUSK: Look = {
 
 const AZ_HOME_DEG = 26;
 const POLAR_HOME_DEG = 56;
+const DAY_RAY_DIR = new THREE.Vector3(-0.45, 0.48, -0.75).normalize();
+const DUSK_RAY_DIR = new THREE.Vector3(-0.62, 0.2, -0.75).normalize();
 
 export interface SceneOptions {
   onReady?: () => void;
@@ -627,6 +629,7 @@ export class ZakhoScene {
     m.water.color.lerpColors(DAY.waterColor, DUSK.waterColor, t);
     m.water.emissiveIntensity = lerp(DAY.waterEmissive, DUSK.waterEmissive, t);
     this.reflections?.setMood(t);
+    this.postfx?.setMood(t);
     this.ringMat.opacity = lerp(0.9, 0.95, t);
   }
 
@@ -776,6 +779,9 @@ export class ZakhoScene {
     this.reflections?.setTime(this.time);
     this.updateRing(this.time);
     this.camera.updateMatrixWorld();
+    // low warm sun direction over the foothills drives the volumetric shafts
+    this.tmpVec.copy(DAY_RAY_DIR).lerp(DUSK_RAY_DIR, this.duskT).normalize();
+    this.postfx.setSun(this.tmpVec, this.camera);
     this.postfx.render(dt);
     this.updateLabels();
 
