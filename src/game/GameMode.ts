@@ -1500,26 +1500,26 @@ export class GameMode {
     let tx: number, ty: number, tz: number;
     let lx: number, ly: number, lz: number;
     if (this.closeCamera) {
-      // GTA-style third person: low behind the actor, slightly over the shoulder.
-      // Distances follow the stylised actor scale (~0.09 units tall), not real metres.
-      const back = this.activeCar ? 0.3 : 0.3;
-      const up = this.activeCar ? 0.075 : 0.085;
+      // GTA-style third person: ~1-2 body-heights behind, over the shoulder.
+      // Actor scale here: person ≈ 0.092 u tall, car ≈ 0.058 u long.
+      const back = this.activeCar ? 0.13 : 0.1;
+      const up = this.activeCar ? 0.042 : 0.03;
       tx = ax + Math.sin(yaw) * back * cp;
       tz = az + Math.cos(yaw) * back * cp;
       ty = gy + up + sp * back * 0.6;
       if (this.activeCar) {
         // look down the road, not at the bonnet
-        lx = ax + Math.sin(this.activeCar.heading) * 0.08;
-        lz = az + Math.cos(this.activeCar.heading) * 0.08;
-        ly = gy + 0.02;
+        lx = ax + Math.sin(this.activeCar.heading) * 0.1;
+        lz = az + Math.cos(this.activeCar.heading) * 0.1;
+        ly = gy + 0.016;
       } else {
         // over the right shoulder: camera leans right, aim stays ahead
         const rx = Math.cos(this.camYaw), rz = -Math.sin(this.camYaw);
-        tx += rx * 0.02;
-        tz += rz * 0.02;
-        lx = ax + rx * 0.006 + Math.sin(this.camYaw + Math.PI) * 0.06;
-        lz = az + rz * 0.006 + Math.cos(this.camYaw + Math.PI) * 0.06;
-        ly = gy + 0.05;
+        tx += rx * 0.008;
+        tz += rz * 0.008;
+        lx = ax + rx * 0.003 + Math.sin(this.camYaw + Math.PI) * 0.05;
+        lz = az + rz * 0.003 + Math.cos(this.camYaw + Math.PI) * 0.05;
+        ly = gy + 0.02;
       }
     } else {
       // elevated overview for orientation (toggle back with C)
@@ -1539,7 +1539,7 @@ export class GameMode {
     for (let s = 2; s <= boomSteps; s++) {
       const f = s / boomSteps;
       if (pointInBuilding(lx + (tx - lx) * f, lz + (tz - lz) * f)) {
-        boomT = Math.max(0.15, (s - 1) / boomSteps);
+        boomT = Math.max(0.1, (s - 1) / boomSteps);
         break;
       }
     }
