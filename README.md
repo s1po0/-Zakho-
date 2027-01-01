@@ -52,6 +52,15 @@ HUD in `src/components/GameHud.tsx`). Press the brass **Play** button in the doc
 The layer is intentionally non-violent and cultural (explore, deliver, visit
 shops and landmarks). It is a playable prototype of the larger game plan below.
 
+## Rendering & gameplay upgrades
+
+- **Instancing** — landmark meshes that share geometry and material collapse into `InstancedMesh` batches (`src/scene/batch.ts`: 295 → 80 meshes in 10 batches), alongside the already-instanced city, traffic, people and cars.
+- **Image-based lighting** — day and dusk PMREM sky maps (`src/scene/ibl.ts`) provide PBR ambient reflections on water, brass, glass and car paint.
+- **Planar reflections** — the Little Khabur mirrors the city and Pira Delal through a rippled projective reflection pass (`src/scene/reflections.ts`).
+- **Pursuit behaviour** — police predict the player's intercept point, use real streets when far away, flank in pairs, flash alternating sirens, avoid obstacles and back out when stuck (`src/game/GameMode.ts`).
+- **Motion blur** — depth-aware reprojection of the previous frame's camera matrix gives speed-proportional blur (`src/scene/postfx.ts`).
+- **God rays** — quarter-resolution volumetric light scattering from the low sun, composited additively over the scene (`src/scene/postfx.ts`).
+
 ## Build plan for a full Zakho open-world game
 
 1. **Graphics / map** — keep the real OSM + DEM + satellite base; optionally add
