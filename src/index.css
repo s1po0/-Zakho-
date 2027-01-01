@@ -1,0 +1,455 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-display: "Cormorant Garamond", "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+  --font-arabic: "Noto Naskh Arabic", "Segoe UI", Tahoma, "Noto Sans Arabic", sans-serif;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
+  body {
+    margin: 0;
+    background: #081310;
+    color: #f3ecdf;
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+  button {
+    font: inherit;
+    color: inherit;
+    background: none;
+    border: none;
+    padding: 0;
+    cursor: pointer;
+  }
+  button:focus-visible {
+    outline: 2px solid var(--brass, #dcb67c);
+    outline-offset: 3px;
+  }
+  ::selection {
+    background: rgba(220, 182, 124, 0.35);
+  }
+}
+
+/* ------------------------------------------------------------------ theme */
+.app {
+  --cream: #f3ecdf;
+  --cream-dim: rgba(243, 236, 223, 0.7);
+  --cream-faint: rgba(243, 236, 223, 0.42);
+  --brass: #dcb67c;
+  --brass-soft: rgba(220, 182, 124, 0.6);
+  --line: rgba(240, 228, 208, 0.14);
+  --line-strong: rgba(240, 228, 208, 0.3);
+  --panel: rgba(8, 17, 14, 0.6);
+  --panel-2: rgba(8, 17, 14, 0.82);
+  --glow: rgba(255, 224, 174, 0.1);
+  --vignette: rgba(0, 0, 0, 0.52);
+  --chip-bg: rgba(9, 19, 16, 0.78);
+  --chip-line: rgba(240, 228, 208, 0.24);
+  transition: background-color 0.6s ease;
+}
+.app[data-mode="dusk"] {
+  --brass: #eac78f;
+  --line: rgba(190, 206, 240, 0.16);
+  --line-strong: rgba(190, 206, 240, 0.3);
+  --panel: rgba(7, 12, 28, 0.6);
+  --panel-2: rgba(7, 12, 28, 0.84);
+  --glow: rgba(122, 150, 255, 0.12);
+  --vignette: rgba(0, 0, 0, 0.6);
+  --chip-bg: rgba(8, 14, 32, 0.82);
+  --chip-line: rgba(190, 206, 240, 0.28);
+}
+
+.c-cream {
+  color: var(--cream);
+}
+.c-dim {
+  color: var(--cream-dim);
+}
+.c-faint {
+  color: var(--cream-faint);
+}
+.c-brass {
+  color: var(--brass);
+}
+.panel {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  backdrop-filter: blur(16px) saturate(1.15);
+  -webkit-backdrop-filter: blur(16px) saturate(1.15);
+}
+.eyebrow {
+  font-size: 9.5px;
+  line-height: 1.3;
+  letter-spacing: 0.26em;
+  text-transform: uppercase;
+  color: var(--brass);
+}
+.hairline {
+  height: 1px;
+  background: var(--line);
+}
+.on-scene {
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.7), 0 2px 14px rgba(0, 0, 0, 0.5);
+}
+
+/* ------------------------------------------------------------------ buttons */
+.pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  padding: 7px 11px;
+  font-size: 9.5px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--cream-dim);
+  transition: color 0.25s ease, border-color 0.25s ease, background-color 0.25s ease,
+    transform 0.25s ease;
+}
+.pill-btn:hover {
+  color: var(--cream);
+  border-color: var(--line-strong);
+  background: var(--panel-2);
+}
+.pill-btn:active {
+  transform: translateY(1px);
+}
+.icon-btn {
+  display: inline-grid;
+  place-items: center;
+  height: 28px;
+  width: 28px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  color: var(--cream-dim);
+  transition: color 0.25s ease, border-color 0.25s ease, background-color 0.25s ease;
+  flex: none;
+}
+.icon-btn:hover {
+  color: var(--cream);
+  border-color: var(--line-strong);
+  background: rgba(240, 228, 208, 0.06);
+}
+.dock-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 999px;
+  padding: 8px 9px;
+  font-size: 9.5px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--cream-dim);
+  transition: color 0.25s ease, background-color 0.25s ease, box-shadow 0.25s ease;
+  white-space: nowrap;
+}
+.dock-btn:hover {
+  color: var(--cream);
+  background: rgba(240, 228, 208, 0.08);
+}
+.dock-btn.is-on {
+  color: var(--cream);
+  background: rgba(220, 182, 124, 0.14);
+  box-shadow: inset 0 0 0 1px rgba(220, 182, 124, 0.36);
+}
+.dock-btn:active {
+  transform: translateY(1px);
+}
+
+/* ------------------------------------------------------------------ landmark index */
+.index-item {
+  display: grid;
+  grid-template-columns: 26px 1fr auto;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  padding: 9px 10px;
+  border-radius: 10px;
+  text-align: left;
+  color: var(--cream-dim);
+  transition: background-color 0.25s ease, color 0.25s ease;
+}
+.index-item:hover {
+  background: rgba(240, 228, 208, 0.07);
+  color: var(--cream);
+}
+.index-item.is-active {
+  background: rgba(220, 182, 124, 0.13);
+  color: var(--cream);
+  box-shadow: inset 2px 0 0 var(--brass);
+}
+.index-item__num {
+  font-family: var(--font-sans);
+  font-size: 9px;
+  letter-spacing: 0.1em;
+  font-variant-numeric: tabular-nums;
+  color: var(--brass);
+}
+.index-item__name {
+  font-family: var(--font-display);
+  font-size: 17px;
+  line-height: 1.1;
+  letter-spacing: 0.005em;
+  color: inherit;
+}
+.index-item__cat {
+  font-size: 8px;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--cream-faint);
+}
+
+.legend-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 10.5px;
+  color: var(--cream-dim);
+}
+.legend-swatch {
+  height: 9px;
+  width: 9px;
+  flex: none;
+  border-radius: 2px;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.2);
+}
+
+/* ------------------------------------------------------------------ map labels */
+.map-labels {
+  transition: opacity 0.4s ease;
+}
+.map-labels.is-hidden {
+  opacity: 0;
+}
+.map-labels.is-hidden .landmark-chip {
+  pointer-events: none;
+}
+.map-label {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+.map-label.is-landmark::before {
+  content: "";
+  position: absolute;
+  left: -3px;
+  top: -3px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--brass);
+  box-shadow: 0 0 0 3px rgba(220, 182, 124, 0.18), 0 2px 8px rgba(0, 0, 0, 0.55);
+  transition: box-shadow 0.3s ease, background-color 0.3s ease;
+}
+.map-label.is-landmark::after {
+  content: "";
+  position: absolute;
+  left: -0.5px;
+  top: -12px;
+  width: 1px;
+  height: 11px;
+  background: linear-gradient(to bottom, transparent, var(--brass-soft));
+}
+.landmark-chip {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform: translate(-50%, calc(-100% - 12px));
+  display: inline-flex;
+  align-items: center;
+  /* the chip is anchored to a zero-width label point, so never let its
+     containing block shrink it: size it to its own content instead */
+  width: max-content;
+  border-radius: 999px;
+  border: 1px solid var(--chip-line);
+  background: var(--chip-bg);
+  padding: 5px 8px;
+  color: var(--cream);
+  font-family: var(--font-sans);
+  font-size: 10.5px;
+  line-height: 1;
+  letter-spacing: 0.015em;
+  white-space: nowrap;
+  pointer-events: auto;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.28);
+  transition: background-color 0.3s ease, border-color 0.3s ease, color 0.3s ease,
+    box-shadow 0.3s ease;
+  animation: labelIn 0.5s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+.landmark-chip:hover {
+  background: var(--panel-2);
+  border-color: var(--line-strong);
+}
+.landmark-chip__num {
+  color: var(--brass);
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  font-variant-numeric: tabular-nums;
+  transition: color 0.3s ease;
+}
+.landmark-chip__name {
+  display: inline-block;
+  overflow: hidden;
+  max-width: 200px;
+  margin-left: 6px;
+  opacity: 1;
+  transition: max-width 0.45s cubic-bezier(0.2, 0.7, 0.2, 1), opacity 0.25s ease,
+    margin-left 0.45s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+.map-label.is-far .landmark-chip__name {
+  max-width: 0;
+  margin-left: 0;
+  opacity: 0;
+}
+.map-label.is-active .landmark-chip {
+  background: rgba(226, 190, 132, 0.94);
+  border-color: rgba(255, 240, 214, 0.9);
+  color: #17221d;
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.42);
+}
+.map-label.is-active .landmark-chip__num {
+  color: #4b3719;
+}
+.map-label.is-active .landmark-chip__name {
+  max-width: 240px;
+  margin-left: 6px;
+  opacity: 1;
+}
+.map-label.is-active::before {
+  background: #f6e6ca;
+  box-shadow: 0 0 0 5px rgba(220, 182, 124, 0.26), 0 2px 10px rgba(0, 0, 0, 0.5);
+}
+.district-label {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform: translate(-50%, -50%);
+  font-family: var(--font-sans);
+  font-size: 9px;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--cream);
+  opacity: 0.6;
+  white-space: nowrap;
+  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.75);
+}
+.river-label {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform: translate(-50%, -50%);
+  font-family: var(--font-display);
+  font-style: italic;
+  font-size: 15px;
+  letter-spacing: 0.04em;
+  color: #cfeae4;
+  white-space: nowrap;
+  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.65);
+}
+
+/* ------------------------------------------------------------------ loader + motion */
+.loader-bar {
+  position: relative;
+  overflow: hidden;
+}
+.loader-bar::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, var(--brass), transparent);
+  animation: loaderSweep 1.5s ease-in-out infinite;
+}
+@keyframes loaderSweep {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(200%);
+  }
+}
+@keyframes riseIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.rise {
+  animation: riseIn 0.9s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+.rise-late {
+  animation-delay: 0.16s;
+}
+@keyframes labelIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes sheetIn {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.sheet-in {
+  animation: sheetIn 0.45s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+/* ------------------------------------------------------------------ small things */
+.thin-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+.thin-scroll::-webkit-scrollbar {
+  width: 6px;
+}
+.thin-scroll::-webkit-scrollbar-thumb {
+  background: var(--line-strong);
+  border-radius: 999px;
+}
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rise,
+  .rise-late,
+  .sheet-in,
+  .landmark-chip {
+    animation: none !important;
+  }
+  .map-labels,
+  .loader-bar::after {
+    transition: none !important;
+    animation: none !important;
+  }
+}
