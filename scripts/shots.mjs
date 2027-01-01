@@ -39,6 +39,10 @@ try {
   await p.waitForTimeout(3000);
   await p.screenshot({ path: "shots/game.png" });
   const gameStats = await p.evaluate(() => ({ ...window.__zakho.stats }));
+  note("pursuit");
+  await p.evaluate(() => window.__zakhoGame?.startPursuit());
+  await p.waitForTimeout(2400);
+  await p.screenshot({ path: "shots/game-pursuit.png" });
   note(
     `done landmarks=${stats.landmarkBatch.meshesBefore}->${stats.landmarkBatch.meshesAfter} ` +
       `batches=${stats.landmarkBatch.batches} gameCalls=${gameStats.calls}`

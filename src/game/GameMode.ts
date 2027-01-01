@@ -273,6 +273,7 @@ interface CarRig {
   root: THREE.Group;
   wheels: THREE.Mesh[];
   steers: THREE.Mesh[];
+  siren?: [THREE.MeshStandardMaterial, THREE.MeshStandardMaterial];
 }
 
 function makeCar(color: number, police = false): CarRig {
@@ -312,19 +313,23 @@ function makeCar(color: number, police = false): CarRig {
       if (sz > 0) steers.push(w);
     }
   }
+  let siren: [THREE.MeshStandardMaterial, THREE.MeshStandardMaterial] | undefined;
   if (police) {
-    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.005, 0.008), new THREE.MeshStandardMaterial({ color: 0x1d3f8f, emissive: 0x2f6bff, emissiveIntensity: 1.4 }));
+    const blue = new THREE.MeshStandardMaterial({ color: 0x1d3f8f, emissive: 0x2f6bff, emissiveIntensity: 1.4 });
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.005, 0.008), blue);
     bar.position.set(0, 0.037, -0.002);
     root.add(bar);
-    const bar2 = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.005, 0.008), new THREE.MeshStandardMaterial({ color: 0x8f1d1d, emissive: 0xff3b30, emissiveIntensity: 1.4 }));
+    const red = new THREE.MeshStandardMaterial({ color: 0x8f1d1d, emissive: 0xff3b30, emissiveIntensity: 1.4 });
+    const bar2 = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.005, 0.008), red);
     bar2.position.set(0, 0.037, 0.004);
     root.add(bar2);
+    siren = [blue, red];
     const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.027, 0.006, 0.04), new THREE.MeshStandardMaterial({ color: 0xf2f0e8, roughness: 0.5 }));
     stripe.position.y = 0.017;
     root.add(stripe);
     body.renderOrder = 1;
   }
-  return { root, wheels, steers };
+  return { root, wheels, steers, siren };
 }
 
 // ------------------------------------------------------------------ runtime types
@@ -339,6 +344,9 @@ interface HeroCar {
   seg?: RoadSeg;
   t?: number;
   dir?: number;
+  stuck?: number;
+  reverse?: number;
+  flank?: number;
 }
 interface Npc {
   rig: PersonRig;
@@ -701,6 +709,18 @@ export class GameMode {
     this.touch.y = y;
   }
 
+  /** Debug / demo helper: raise a wanted level and pursue in a car. */
+  startPursuit() {
+    if (!this.activeCar) {
+      const car = this.cars.find((c) => !c.police);
+      if (car) this.enterCar(car);
+    }
+    this.stats.stars = 2;
+    this.starTimer = 0;
+    this.decayTimer = 0;
+    this.pushHud(true);
+  }
+
   /** React action buttons / keyboard edge actions. */
   action(a: GameAction) {
     if (this.disposed) return;
@@ -873,7 +893,10 @@ export class GameMode {
     if (this.activeCar) this.updateActiveCar(dt, mx, mz);
     else this.updateOnFoot(dt, mx, mz);
 
-    this.updateTraffic(dt);
+    this.updateTraffic(dt, t);
+    if (this.stats.stars > 0 && Math.floor(t * 2.5) !== Math.floor((t - dt) * 2.5)) {
+      this.beep(720, 0.08, "square", 0.012, 980);
+    }
     this.updateNpcs(dt, t);
     this.updateCollectibles(dt, t);
     this.updateParticles(dt);
@@ -1010,46 +1033,117 @@ export class GameMode {
     this.pushHud(true);
   }
 
-  private updateTraffic(dt: number) {
+  /**
+   * Police pursuit: predictive intercept, road-assisted steering, two-car
+   * flanking, obstacle-aware acceleration and stuck recovery.
+   */
+  private updatePursuit(c: HeroCar, player: HeroCar, idx: number, dt: number) {
+    const dist = Math.hypot(player.x - c.x, player.z - c.z);
+    const maxSpeed = Math.min(0.56, 0.34 + this.stats.stars * 0.075);
+    const speed = dist > 3.2 ? maxSpeed : Math.max(0.14, maxSpeed * (dist / 3.2));
+
+    // lead the target by estimated time to intercept
+    const lead = Math.min(1.6, dist / Math.max(maxSpeed, 0.1));
+    let tx = player.x + Math.sin(player.heading) * player.speed * lead;
+    let tz = player.z + Math.cos(player.heading) * player.speed * lead;
+    // second cruiser swings wide to cut off the escape lane
+    if (idx === 1 && dist > 1.2) {
+      const side = c.flank ?? 1;
+      tx += Math.cos(player.heading) * 0.85 * side;
+      tz -= Math.sin(player.heading) * 0.85 * side;
+    }
+    let goal = Math.atan2(tx - c.x, tz - c.z);
+
+    // when far from the player, prefer the real street direction over driving
+    // through blocks: blend only if the road roughly heads toward the intercept
+    if (dist > 2.4) {
+      const near = nearestRoad(c.x, c.z, 1.2);
+      if (near) {
+        const s = near.seg;
+        const forward = Math.hypot(s.bx - tx, s.az - tz) <= Math.hypot(s.ax - tx, s.az - tz)
+          ? Math.atan2(s.bx - s.ax, s.bz - s.az)
+          : Math.atan2(s.ax - s.bx, s.az - s.bz);
+        if (Math.abs(wrapAngle(forward - goal)) < 1.25) {
+          goal = lerpAngle(goal, forward, 0.65);
+        }
+      }
+    }
+
+    if ((c.reverse ?? 0) > 0) {
+      c.reverse = (c.reverse ?? 0) - dt;
+      c.speed = -Math.min(0.22, speed);
+      c.heading = lerpAngle(c.heading, goal + 1.1, 1 - Math.exp(-4 * dt));
+    } else {
+      c.speed += (speed - c.speed) * Math.min(1, dt * 3.2);
+      c.heading = lerpAngle(c.heading, goal, 1 - Math.exp(-(2.6 + this.stats.stars * 0.25) * dt));
+    }
+
+    const desiredX = c.x + Math.sin(c.heading) * c.speed * dt;
+    const desiredZ = c.z + Math.cos(c.heading) * c.speed * dt;
+    const desiredMove = Math.hypot(desiredX - c.x, desiredZ - c.z);
+    const p = { x: desiredX, z: desiredZ };
+    resolveCircle(p, 0.052);
+    const actualMove = Math.hypot(p.x - c.x, p.z - c.z);
+    if (Math.abs(c.speed) > 0.12 && actualMove < desiredMove * 0.25) {
+      c.stuck = (c.stuck ?? 0) + dt;
+      if (c.stuck > 0.35) {
+        c.reverse = 0.75;
+        c.stuck = 0;
+        c.flank = -(c.flank ?? 1);
+      }
+    } else {
+      c.stuck = 0;
+    }
+    c.x = Math.max(-42.6, Math.min(42.6, p.x));
+    c.z = Math.max(-30.4, Math.min(30.4, p.z));
+    c.seg = undefined;
+  }
+
+  private updateTraffic(dt: number, t: number) {
+    let pi = 0;
     for (const c of this.cars) {
       if (!c.police) continue;
+      const idx = pi++;
       if (this.stats.stars > 0 && this.activeCar) {
-        // chase the player
-        const tx = this.activeCar.x;
-        const tz = this.activeCar.z;
-        const target = Math.atan2(tx - c.x, tz - c.z);
-        c.heading = lerpAngle(c.heading, target, 1 - Math.exp(-2.4 * dt));
-        c.speed = 0.32;
-        c.x += Math.sin(c.heading) * c.speed * dt;
-        c.z += Math.cos(c.heading) * c.speed * dt;
-        const p = { x: c.x, z: c.z };
-        resolveCircle(p, 0.05);
-        c.x = p.x;
-        c.z = p.z;
-      } else if (c.seg) {
-        // patrol along its road segment
-        const s = c.seg;
-        const L = Math.hypot(s.bx - s.ax, s.bz - s.az) || 1;
-        c.t = (c.t ?? 0) + ((c.dir ?? 1) * 0.13 * dt) / L;
-        if ((c.t ?? 0) >= 1 || (c.t ?? 0) <= 0) {
-          const endX = (c.t ?? 0) >= 1 ? s.bx : s.ax;
-          const endZ = (c.t ?? 0) >= 1 ? s.bz : s.az;
-          const near = nearestRoad(endX, endZ, 0.5);
-          if (near) {
-            c.seg = near.seg;
-            c.t = 0;
-            c.dir = 1;
-            c.heading = near.ang;
-          } else {
-            c.dir = -(c.dir ?? 1);
-            c.t = Math.max(0, Math.min(1, c.t ?? 0));
-          }
-        } else {
-          const tt = c.t ?? 0;
-          c.x = s.ax + (s.bx - s.ax) * tt;
-          c.z = s.az + (s.bz - s.az) * tt;
-          c.heading = Math.atan2(s.bx - s.ax, s.bz - s.az);
+        this.updatePursuit(c, this.activeCar, idx, dt);
+      } else {
+        if (!c.seg) {
+          const near = nearestRoad(c.x, c.z, 3);
+          if (near) { c.seg = near.seg; c.t = 0; c.dir = 1; }
         }
+        if (c.seg) {
+          // patrol along its road segment
+          const s = c.seg;
+          const L = Math.hypot(s.bx - s.ax, s.bz - s.az) || 1;
+          c.t = (c.t ?? 0) + ((c.dir ?? 1) * 0.13 * dt) / L;
+          if ((c.t ?? 0) >= 1 || (c.t ?? 0) <= 0) {
+            const endX = (c.t ?? 0) >= 1 ? s.bx : s.ax;
+            const endZ = (c.t ?? 0) >= 1 ? s.bz : s.az;
+            const near = nearestRoad(endX, endZ, 0.5);
+            if (near) {
+              c.seg = near.seg;
+              c.t = 0;
+              c.dir = 1;
+              c.heading = near.ang;
+            } else {
+              c.dir = -(c.dir ?? 1);
+              c.t = Math.max(0, Math.min(1, c.t ?? 0));
+            }
+          } else {
+            const tt = c.t ?? 0;
+            c.x = s.ax + (s.bx - s.ax) * tt;
+            c.z = s.az + (s.bz - s.az) * tt;
+            c.heading = Math.atan2(s.bx - s.ax, s.bz - s.az);
+          }
+        }
+        c.speed *= Math.exp(-3 * dt);
+      }
+      // alternating red / blue light bar
+      if (c.rig.siren) {
+        const chase = this.stats.stars > 0 && !!this.activeCar;
+        const flash = Math.sin(t * (chase ? 16 : 5) + idx * 1.7);
+        c.rig.siren[0].emissiveIntensity = chase ? (flash > 0 ? 3.4 : 0.2) : 0.85;
+        c.rig.siren[1].emissiveIntensity = chase ? (flash <= 0 ? 3.4 : 0.2) : 0.85;
       }
       c.rig.root.position.set(c.x, surfaceY(c.x, c.z), c.z);
       c.rig.root.rotation.y = c.heading;
