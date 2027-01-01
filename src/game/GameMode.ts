@@ -692,10 +692,10 @@ export class GameMode {
     const bRing = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.012, 10, 44), this.beaconMat);
     bRing.rotation.x = Math.PI / 2;
     bRing.position.y = 0.06;
-    const bBeam = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.09, 0.8, 18, 1, true), new THREE.MeshBasicMaterial({ color: 0x8ff09a, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }));
-    bBeam.position.y = 0.42;
+    const bBeam = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.05, 0.26, 18, 1, true), new THREE.MeshBasicMaterial({ color: 0x8ff09a, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }));
+    bBeam.position.y = 0.15;
     const bGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.04), new THREE.MeshStandardMaterial({ color: 0xb6ffc2, emissive: 0x4fd06a, emissiveIntensity: 1.4 }));
-    bGem.position.y = 0.78;
+    bGem.position.y = 0.32;
     this.beacon.add(bRing, bBeam, bGem);
     this.beacon.visible = false;
     this.beacon.scale.setScalar(0.72);
