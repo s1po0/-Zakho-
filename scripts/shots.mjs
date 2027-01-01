@@ -63,6 +63,29 @@ try {
   await p.keyboard.press("KeyC");
   await p.waitForTimeout(1600);
   await p.screenshot({ path: "shots/game-close.png" });
+  // orbit the drag-look camera around to see the character from the front
+  await p.mouse.move(640, 360);
+  await p.mouse.down();
+  for (let i = 0; i < 10; i++) {
+    await p.mouse.move(640 + (i + 1) * 45, 360, { steps: 4 });
+    await p.waitForTimeout(30);
+  }
+  await p.mouse.up();
+  await p.waitForTimeout(1400);
+  await p.screenshot({ path: "shots/game-face.png" });
+  note("drive");
+  const carNear = await p.evaluate(() => {
+    const g = window.__zakhoGame;
+    const car = g.cars.find((c) => !c.police);
+    g.action("car");
+    return !!car;
+  });
+  await p.waitForTimeout(600);
+  await p.keyboard.down("KeyW");
+  await p.waitForTimeout(2600);
+  await p.keyboard.up("KeyW");
+  await p.screenshot({ path: "shots/game-drive.png" });
+  note(`drive ok=${carNear}`);
   note(
     `done landmarks=${stats.landmarkBatch.meshesBefore}->${stats.landmarkBatch.meshesAfter} ` +
       `batches=${stats.landmarkBatch.batches} gameCalls=${gameStats.calls}`
