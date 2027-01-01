@@ -10,6 +10,7 @@ import { BASE_Y, M2U, surfaceY, groundY, getRivers, lonLatToM, clamp, lerp, rive
 import { buildTerrain } from "./terrain";
 import { buildCity, type CityParts } from "./city";
 import { buildLandmarks } from "./landmarks";
+import { batchStatics, type BatchStats } from "./batch";
 import { makeCloudShadowTexture } from "./textures";
 import { GameMode, type GameHudState, type GameAction } from "../game/GameMode";
 
@@ -149,6 +150,7 @@ export class ZakhoScene {
   private homePose = { pos: new THREE.Vector3(), target: new THREE.Vector3() };
   private delalAz = 0.6;
   private game: GameMode | null = null;
+  private landmarkBatch: BatchStats = { meshesBefore: 0, meshesAfter: 0, batches: 0 };
 
   constructor(container: HTMLElement, opts: SceneOptions = {}) {
     this.container = container;
@@ -240,6 +242,7 @@ export class ZakhoScene {
     this.scene.add(city.group);
 
     const lms = buildLandmarks();
+    this.landmarkBatch = batchStatics(lms.group);
     this.anchors = lms.anchors;
     this.groundPts = lms.ground;
     this.scene.add(lms.group);
@@ -296,6 +299,8 @@ export class ZakhoScene {
     this.ro.observe(container);
     this.resize(true);
     document.addEventListener("visibilitychange", this.onVisibility);
+    // debug / screenshot bridge
+    (window as unknown as { __zakho?: ZakhoScene }).__zakho = this;
     this.clock.start();
     this.raf = requestAnimationFrame(this.loop);
   }
@@ -786,6 +791,15 @@ export class ZakhoScene {
   /** Landmark anchors in world space, for external tools / debugging. */
   get anchorList() {
     return LANDMARKS.map((l) => ({ id: l.id, anchor: this.anchors.get(l.id) ?? null }));
+  }
+
+  /** Instancing and renderer stats for diagnostics / verification. */
+  get stats() {
+    return {
+      landmarkBatch: this.landmarkBatch,
+      calls: this.renderer.info.render.calls,
+      triangles: this.renderer.info.render.triangles,
+    };
   }
 }
 
