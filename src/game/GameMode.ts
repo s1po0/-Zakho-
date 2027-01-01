@@ -99,6 +99,29 @@ const obbs: OBB[] = [];
   }
 })();
 
+/** Is a point inside any building footprint (XZ), with an optional margin? */
+function pointInBuilding(x: number, z: number, margin = 0.008): boolean {
+  const cx = Math.floor(x / OBB_CELL);
+  const cz = Math.floor(z / OBB_CELL);
+  for (let gx = cx - 1; gx <= cx + 1; gx++) {
+    for (let gz = cz - 1; gz <= cz + 1; gz++) {
+      const arr = obbGrid.get(gx + "," + gz);
+      if (!arr) continue;
+      for (const idx of arr) {
+        const o = obbs[idx];
+        const dx = x - o.x;
+        const dz = z - o.z;
+        const cr = Math.cos(o.rot);
+        const sr = Math.sin(o.rot);
+        const lx = dx * cr - dz * sr;
+        const lz = dx * sr + dz * cr;
+        if (Math.abs(lx) <= o.hw + margin && Math.abs(lz) <= o.hd + margin) return true;
+      }
+    }
+  }
+  return false;
+}
+
 /** Push a circle (x,z,r) out of nearby oriented building boxes. */
 function resolveCircle(p: { x: number; z: number }, r: number) {
   const cx = Math.floor(p.x / OBB_CELL);
@@ -1509,6 +1532,23 @@ export class GameMode {
       lz = az;
       ly = gy + 0.03;
     }
+    // boom occlusion: if a wall stands between the actor and the camera,
+    // pull the boom in so the view never ends up inside a building
+    const boomSteps = 12;
+    let boomT = 1;
+    for (let s = 2; s <= boomSteps; s++) {
+      const f = s / boomSteps;
+      if (pointInBuilding(lx + (tx - lx) * f, lz + (tz - lz) * f)) {
+        boomT = Math.max(0.15, (s - 1) / boomSteps);
+        break;
+      }
+    }
+    if (boomT < 1) {
+      tx = lx + (tx - lx) * boomT;
+      ty = ly + (ty - ly) * boomT;
+      tz = lz + (tz - lz) * boomT;
+    }
+    ty = Math.max(ty, surfaceY(tx, tz) + 0.012);
     if (this.heroMarker) {
       this.heroMarker.visible = !this.closeCamera;
       this.heroMarker.position.set(ax, gy, az);
