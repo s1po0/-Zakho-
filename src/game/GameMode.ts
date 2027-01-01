@@ -421,8 +421,10 @@ export class GameMode {
   private keys = new Set<string>();
   private touch = { x: 0, y: 0 };
   private camYaw = 0.6;
+  private camPitch = 0.16;
   private dragId = -1;
   private lastPX = 0;
+  private lastPY = 0;
 
   private player!: PersonRig;
   private px = 0;
@@ -455,7 +457,7 @@ export class GameMode {
   private models = new ModelLibrary();
   /** True once the real CC0 GLB models have replaced the placeholder boxes. */
   modelsReady = false;
-  private closeCamera = false;
+  private closeCamera = true;
   private radioOn = false;
   private radioTimer = 0;
   private radioStep = 0;
@@ -465,6 +467,7 @@ export class GameMode {
 
   constructor(opts: Opts) {
     this.opts = opts;
+    this.baseFov = opts.camera.fov;
     this.group.name = "zakho-game";
     opts.scene.add(this.group);
     this.buildWorld();
@@ -805,12 +808,16 @@ export class GameMode {
     if (this.dragId !== -1) return;
     this.dragId = e.pointerId;
     this.lastPX = e.clientX;
+    this.lastPY = e.clientY;
   };
   private onPointerMove = (e: PointerEvent) => {
     if (e.pointerId !== this.dragId) return;
     const dx = e.clientX - this.lastPX;
+    const dy = e.clientY - this.lastPY;
     this.lastPX = e.clientX;
+    this.lastPY = e.clientY;
     this.camYaw -= dx * 0.0052;
+    this.camPitch = Math.max(-0.28, Math.min(0.62, this.camPitch + dy * 0.0038));
   };
   private onPointerUp = (e: PointerEvent) => {
     if (e.pointerId === this.dragId) this.dragId = -1;
@@ -1456,23 +1463,53 @@ export class GameMode {
 
   private updateCamera(dt: number) {
     const cam = this.opts.camera;
-    let tx: number, ty: number, tz: number;
-    let lx: number, ly: number, lz: number;
-    // Elevated mini-map chase framing: above the rooflines so the whole
-    // miniature block, its markers and the tiny actor read clearly.
+    // GTA-feeling FOV: a bit wider overall, stretching with driving speed
+    const fovTarget = this.baseFov + 4 + (this.closeCamera ? (this.activeCar ? Math.min(12, Math.abs(this.activeCar.speed) * 24) : 0) : 0);
+    if (Math.abs(cam.fov - fovTarget) > 0.05) {
+      cam.fov += (fovTarget - cam.fov) * Math.min(1, dt * 3.5);
+      cam.updateProjectionMatrix();
+    }
     const ax = this.activeCar ? this.activeCar.x : this.px;
     const az = this.activeCar ? this.activeCar.z : this.pz;
-    const yaw = this.activeCar ? this.activeCar.heading + Math.PI : this.camYaw;
-    const back = this.closeCamera ? 0.78 : 1.35;
-    const up = this.closeCamera ? 0.72 : 1.8;
-    tx = ax + Math.sin(yaw) * back;
-    tz = az + Math.cos(yaw) * back;
     const gy = surfaceY(ax, az);
-    ty = gy + up;
-    lx = ax;
-    lz = az;
-    ly = gy + 0.03;
+    const yaw = this.activeCar ? this.activeCar.heading + Math.PI : this.camYaw;
+    const cp = Math.cos(this.camPitch), sp = Math.sin(this.camPitch);
+    let tx: number, ty: number, tz: number;
+    let lx: number, ly: number, lz: number;
+    if (this.closeCamera) {
+      // GTA-style third person: low behind the actor, slightly over the shoulder
+      const back = this.activeCar ? 0.072 : 0.04;
+      const up = this.activeCar ? 0.024 : 0.0155;
+      tx = ax + Math.sin(yaw) * back * cp;
+      tz = az + Math.cos(yaw) * back * cp;
+      ty = gy + up + sp * back;
+      if (this.activeCar) {
+        // look down the road, not at the bonnet
+        lx = ax + Math.sin(this.activeCar.heading) * 0.04;
+        lz = az + Math.cos(this.activeCar.heading) * 0.04;
+        ly = gy + 0.012;
+      } else {
+        // over the right shoulder: camera leans right, aim stays ahead
+        const rx = Math.cos(this.camYaw), rz = -Math.sin(this.camYaw);
+        tx += rx * 0.0045;
+        tz += rz * 0.0045;
+        lx = ax + rx * 0.0022 + Math.sin(this.camYaw + Math.PI) * 0.008;
+        lz = az + rz * 0.0022 + Math.cos(this.camYaw + Math.PI) * 0.008;
+        ly = gy + 0.013;
+      }
+    } else {
+      // elevated overview for orientation (toggle back with C)
+      const back = 1.35;
+      const up = 1.8;
+      tx = ax + Math.sin(yaw) * back;
+      tz = az + Math.cos(yaw) * back;
+      ty = gy + up;
+      lx = ax;
+      lz = az;
+      ly = gy + 0.03;
+    }
     if (this.heroMarker) {
+      this.heroMarker.visible = !this.closeCamera;
       this.heroMarker.position.set(ax, gy, az);
       const gem = this.heroMarker.getObjectByName("gem");
       if (gem) {
@@ -1490,6 +1527,7 @@ export class GameMode {
     cam.lookAt(this.lookTarget);
   }
   private lookTarget = new THREE.Vector3(0, 0.05, 0);
+  private baseFov = 55;
 
   // ------------------------------------------------------------ HUD
   private pushHud(force: boolean) {
@@ -1545,6 +1583,8 @@ export class GameMode {
 
   dispose() {
     this.disposed = true;
+    this.opts.camera.fov = this.baseFov;
+    this.opts.camera.updateProjectionMatrix();
     window.removeEventListener("keydown", this.onKeyDown);
     window.removeEventListener("keyup", this.onKeyUp);
     window.removeEventListener("blur", this.onBlur);
