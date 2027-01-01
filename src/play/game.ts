@@ -4,7 +4,7 @@ import { Car } from "./car";
 import { makePerson } from "./people";
 import { Life } from "./life";
 import { Delivery } from "./mission";
-import { BAZAAR } from "./landmarks";
+import { BAZAAR, BRIDGE_VIEW } from "./landmarks";
 import { World, groundAt, nearestRoad, collide, inWater, insideBuilding } from "./world";
 
 export interface Input { x: number; y: number; run: boolean }
@@ -72,10 +72,15 @@ export class Game {
   /** Fast travel to a sight, looking at it. */
   goTo(place: "delal" | "bazaar") {
     if (this.driving) return;
-    const t = place === "bazaar" ? BAZAAR : { x: META.delal.x, z: -META.delal.y };
-    const r = nearestRoad(t.x, t.z + (place === "delal" ? 70 : 0)) ?? nearestRoad(t.x, t.z);
-    this.pos = place === "delal" ? { x: t.x + 45, z: t.z + 65 } : r ? { x: r.x, z: r.z } : { x: t.x, z: t.z };
-    this.yaw = this.heading = place === "delal" ? Math.atan2(t.x - this.pos.x, t.z - this.pos.z) : (r?.ang ?? 0);
+    if (place === "delal") {
+      const v = BRIDGE_VIEW;
+      this.pos = { x: v.x, z: v.z };
+      this.yaw = this.heading = Math.atan2(v.lookX - v.x, v.lookZ - v.z);
+    } else {
+      const r = nearestRoad(BAZAAR.x, BAZAAR.z);
+      this.pos = r ? { x: r.x, z: r.z } : { ...BAZAAR };
+      this.yaw = this.heading = r?.ang ?? 0;
+    }
     this.world.update(this.pos.x, this.pos.z, 25);
     this.y = groundAt(this.pos.x, this.pos.z);
   }

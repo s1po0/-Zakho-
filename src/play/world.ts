@@ -89,7 +89,7 @@ function index() {
   for (let i = 0; i < B.n; i++) {
     const x = B.x[i], z = -B.y[i];
     const hw = B.w[i] / M2U / 2, hd = B.d[i] / M2U / 2;
-    if (riverDistM(x, -z) < RIVER_W + Math.min(hw, hd)) continue;
+    if (riverDistM(x, -z) < RIVER_W + Math.min(hw, hd) || bridgeY(x, z) !== null) continue;
     cell(ci(x), ci(z)).boxes.push({ x, z, hw, hd, rot: B.rot[i], y: deckY(x, z), h: Math.max(3, B.h[i]), v: B.variant[i] });
   }
   const lines = (pts: Float32Array, w: number, into: "segs" | "water") => {
@@ -168,9 +168,11 @@ function grainTexture() {
   const g = c.getContext("2d")!;
   g.fillStyle = "#fff";
   g.fillRect(0, 0, 128, 128);
+  let seed = 7;
+  const r = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   for (let i = 0; i < 2600; i++) {
     g.fillStyle = `rgba(${60 + (i % 50)},${50 + (i % 40)},20,${0.08 + (i % 5) * 0.04})`;
-    g.fillRect((i * 73) % 128, (i * 151 + (i >> 3)) % 128, 1 + (i % 3), 1 + (i % 2));
+    g.fillRect(r() * 128, r() * 128, 1 + (i % 3), 1 + (i % 2));
   }
   const t = new THREE.CanvasTexture(c);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;

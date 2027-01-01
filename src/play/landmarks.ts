@@ -27,6 +27,14 @@ export function bridgeY(x: number, z: number): number | null {
   return Math.abs(s) <= LEN / 2 && Math.abs(t) <= WIDE / 2 ? bridge.base + rise(s) + 0.2 : null;
 }
 
+/** A spot on the bank from which the arches can be seen. */
+export const BRIDGE_VIEW = {
+  x: bridge.x + bridge.ux * 34 - bridge.uz * 48,
+  z: bridge.z + bridge.uz * 34 + bridge.ux * 48,
+  lookX: bridge.x,
+  lookZ: bridge.z,
+};
+
 export function buildBridge() {
   const shape = new THREE.Shape();
   shape.moveTo(-LEN / 2, -3);
