@@ -16,6 +16,11 @@ try {
   await p.goto(`file://${process.cwd()}/dist/index.html`);
   note("wait-for-scene");
   await p.waitForFunction(() => !!window.__zakho, null, { timeout: 90000 });
+  await p.evaluate(() => {
+    document.querySelectorAll("canvas").forEach((c) =>
+      c.addEventListener("webglcontextlost", () => console.error("WEBGL_CONTEXT_LOST"))
+    );
+  });
   await p.waitForTimeout(4500);
   const stats = await p.evaluate(() => ({ ...window.__zakho.stats }));
   note(`day calls=${stats.calls} tris=${stats.triangles}`);

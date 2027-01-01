@@ -52,7 +52,6 @@ const MOTION_FRAG = /* glsl */ `
 `;
 
 const GODRAYS_FRAG = /* glsl */ `
-  uniform sampler2D tDiffuse;
   uniform sampler2D tDepth;
   uniform vec2 uSunUv;
   uniform float uSunVisible;
@@ -61,9 +60,10 @@ const GODRAYS_FRAG = /* glsl */ `
   uniform vec3 uColor;
   varying vec2 vUv;
 
-  const int SAMPLES = 24;
+  const int SAMPLES = 16;
 
   float skyGlow(vec2 uv) {
+    if (uSunVisible <= 0.001 || uIntensity <= 0.001) return 0.0;
     float d = texture2D(tDepth, uv).x;
     float sky = smoothstep(0.9994, 0.99995, d);
     float dist = length((uv - uSunUv) * vec2(uAspect, 1.0));
@@ -71,11 +71,6 @@ const GODRAYS_FRAG = /* glsl */ `
   }
 
   void main() {
-    vec3 base = texture2D(tDiffuse, vUv).rgb;
-    if (uSunVisible <= 0.001 || uIntensity <= 0.001) {
-      gl_FragColor = vec4(base, 1.0);
-      return;
-    }
     vec2 delta = (uSunUv - vUv) * (0.72 / float(SAMPLES));
     vec2 coord = vUv;
     float illum = 1.0;
@@ -83,22 +78,38 @@ const GODRAYS_FRAG = /* glsl */ `
     for (int i = 0; i < SAMPLES; i++) {
       coord += delta;
       acc += skyGlow(coord) * illum;
-      illum *= 0.955;
+      illum *= 0.94;
     }
-    vec3 rays = uColor * acc * (0.085 * uIntensity * uSunVisible);
-    gl_FragColor = vec4(base + rays, 1.0);
+    gl_FragColor = vec4(uColor * acc * (0.13 * uIntensity * uSunVisible), 1.0);
   }
 `;
 
+const COMPOSITE_FRAG = /* glsl */ `
+  uniform sampler2D tDiffuse;
+  uniform sampler2D tRays;
+  varying vec2 vUv;
+  void main() {
+    vec3 base = texture2D(tDiffuse, vUv).rgb;
+    gl_FragColor = vec4(base + texture2D(tRays, vUv).rgb, 1.0);
+  }
+`;
+
+/**
+ * Volumetric light shafts at quarter resolution: the scattering integral is
+ * cheap there, and a single upscaled add composites it onto the beauty pass.
+ */
 class GodRaysPass extends Pass {
   uniforms: Record<string, THREE.IUniform>;
-  private fsQuad: FullScreenQuad;
-  private material: THREE.ShaderMaterial;
+  private raysRT: THREE.WebGLRenderTarget;
+  private raysMaterial: THREE.ShaderMaterial;
+  private compositeMaterial: THREE.ShaderMaterial;
+  private raysQuad: FullScreenQuad;
+  private compositeQuad: FullScreenQuad;
 
-  constructor(depthTexture: THREE.DepthTexture, aspect: number) {
+  constructor(depthTexture: THREE.DepthTexture, aspect: number, width: number, height: number) {
     super();
+    this.raysRT = new THREE.WebGLRenderTarget(Math.max(1, Math.floor(width / 4)), Math.max(1, Math.floor(height / 4)));
     this.uniforms = {
-      tDiffuse: { value: null },
       tDepth: { value: depthTexture },
       uSunUv: { value: new THREE.Vector2(0.2, 0.9) },
       uSunVisible: { value: 0 },
@@ -106,14 +117,26 @@ class GodRaysPass extends Pass {
       uAspect: { value: aspect },
       uColor: { value: new THREE.Color("#ffd8a0") },
     };
-    this.material = new THREE.ShaderMaterial({
+    this.raysMaterial = new THREE.ShaderMaterial({
       uniforms: this.uniforms,
       vertexShader: MOTION_VERT,
       fragmentShader: GODRAYS_FRAG,
       depthTest: false,
       depthWrite: false,
     });
-    this.fsQuad = new FullScreenQuad(this.material);
+    this.compositeMaterial = new THREE.ShaderMaterial({
+      uniforms: { tDiffuse: { value: null }, tRays: { value: this.raysRT.texture } },
+      vertexShader: MOTION_VERT,
+      fragmentShader: COMPOSITE_FRAG,
+      depthTest: false,
+      depthWrite: false,
+    });
+    this.raysQuad = new FullScreenQuad(this.raysMaterial);
+    this.compositeQuad = new FullScreenQuad(this.compositeMaterial);
+  }
+
+  setSize(width: number, height: number) {
+    this.raysRT.setSize(Math.max(1, Math.floor(width / 4)), Math.max(1, Math.floor(height / 4)));
   }
 
   override render(
@@ -121,19 +144,28 @@ class GodRaysPass extends Pass {
     writeBuffer: THREE.WebGLRenderTarget,
     readBuffer: THREE.WebGLRenderTarget
   ) {
-    this.uniforms.tDiffuse.value = readBuffer.texture;
+    const prevTarget = renderer.getRenderTarget();
+    renderer.setRenderTarget(this.raysRT);
+    if (this.clear) renderer.clear();
+    this.raysQuad.render(renderer);
+    renderer.setRenderTarget(prevTarget);
+
+    this.compositeMaterial.uniforms.tDiffuse.value = readBuffer.texture;
     if (this.renderToScreen) {
       renderer.setRenderTarget(null);
     } else {
       renderer.setRenderTarget(writeBuffer);
       if (this.clear) renderer.clear();
     }
-    this.fsQuad.render(renderer);
+    this.compositeQuad.render(renderer);
   }
 
   override dispose() {
-    this.material.dispose();
-    this.fsQuad.dispose();
+    this.raysRT.dispose();
+    this.raysMaterial.dispose();
+    this.compositeMaterial.dispose();
+    this.raysQuad.dispose();
+    this.compositeQuad.dispose();
   }
 }
 
@@ -218,7 +250,7 @@ export class ZakhoPostFX {
     this.composer.addPass(new RenderPass(scene, camera));
     this.blur = new MotionBlurPass();
     this.composer.addPass(this.blur);
-    this.godRays = new GodRaysPass(this.composer.renderTarget2.depthTexture, this.aspect);
+    this.godRays = new GodRaysPass(this.composer.renderTarget2.depthTexture, this.aspect, rt.width, rt.height);
     this.composer.addPass(this.godRays);
     this.composer.addPass(new OutputPass());
   }
@@ -263,6 +295,7 @@ export class ZakhoPostFX {
       rt.depthTexture = new THREE.DepthTexture(tw, th, THREE.UnsignedIntType);
     }
     this.godRays.uniforms.tDepth.value = this.composer.renderTarget2.depthTexture;
+    this.godRays.setSize(tw, th);
     this.aspect = width / Math.max(1, height);
     this.godRays.uniforms.uAspect.value = this.aspect;
     this.reset();
