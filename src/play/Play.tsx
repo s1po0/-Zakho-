@@ -86,6 +86,10 @@ export default function Play() {
       <div ref={info} style={{ position: "absolute", top: 8, left: 8, color: "#fff", font: "12px monospace", textShadow: "0 0 3px #000" }} />
       <canvas ref={map} width={320} height={320} style={{ position: "absolute", top: 30, left: 8, width: "min(160px, 30vw)", pointerEvents: "none" }} />
       <div ref={jobLine} dir="rtl" style={{ position: "absolute", top: 10, left: "50%", transform: "translateX(-50%)", padding: "6px 14px", borderRadius: 16, background: "#000a", color: "#fff", fontSize: 14, whiteSpace: "nowrap", pointerEvents: "none" }} />
+      <div style={{ position: "absolute", bottom: 12, left: "50%", transform: "translateX(-50%)", display: "flex", gap: 8 }}>
+        <button style={{ ...btn, position: "static", width: 80, height: 34 }} onClick={() => game.current?.goTo("delal")}>دەلال</button>
+        <button style={{ ...btn, position: "static", width: 80, height: 34 }} onClick={() => game.current?.goTo("bazaar")}>بازاڕ</button>
+      </div>
       <button style={{ ...btn, top: 56, right: 8, width: 44, height: 44 }} onClick={exit}>✕</button>
       <button style={{ ...btn, bottom: 24, right: 24 }} onPointerDown={() => game.current?.jump()}>باز</button>
       <button style={{ ...btn, bottom: 100, right: 24 }} onPointerDown={() => game.current?.toggleCar()}>سوار</button>

@@ -4,6 +4,7 @@ import { Car } from "./car";
 import { makePerson } from "./people";
 import { Life } from "./life";
 import { Delivery } from "./mission";
+import { BAZAAR } from "./landmarks";
 import { World, groundAt, nearestRoad, collide, inWater, insideBuilding } from "./world";
 
 export interface Input { x: number; y: number; run: boolean }
@@ -66,6 +67,17 @@ export class Game {
     this.life = new Life(this.scene, mobile ? 24 : 40, mobile ? 7 : 12);
     this.job = new Delivery(this.scene, this.pos.x, this.pos.z);
     this.raf = requestAnimationFrame(this.frame);
+  }
+
+  /** Fast travel to a sight, looking at it. */
+  goTo(place: "delal" | "bazaar") {
+    if (this.driving) return;
+    const t = place === "bazaar" ? BAZAAR : { x: META.delal.x, z: -META.delal.y };
+    const r = nearestRoad(t.x, t.z + (place === "delal" ? 70 : 0)) ?? nearestRoad(t.x, t.z);
+    this.pos = place === "delal" ? { x: t.x + 45, z: t.z + 65 } : r ? { x: r.x, z: r.z } : { x: t.x, z: t.z };
+    this.yaw = this.heading = place === "delal" ? Math.atan2(t.x - this.pos.x, t.z - this.pos.z) : (r?.ang ?? 0);
+    this.world.update(this.pos.x, this.pos.z, 25);
+    this.y = groundAt(this.pos.x, this.pos.z);
   }
 
   /** The car close enough to enter, if any. */

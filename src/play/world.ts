@@ -2,6 +2,8 @@
 import * as THREE from "three";
 import { M2U, H_BASE, elevationAtM, riverDistM, getBuildings, getRoads, getRivers } from "../scene/core";
 
+import { bridgeY, buildBridge, makeShop, BAZAAR } from "./landmarks";
+
 export const CHUNK = 250;
 const RIVER_W = 16; // half width, metres
 const ROAD_W = [14, 12, 10, 8, 6.5, 5, 3]; // by road class
@@ -9,14 +11,14 @@ const WALLS = ["#e6d8bc", "#d9c3a0", "#cfd0c8", "#e3c9b0", "#c9b18d", "#eee6d6",
 
 interface Box { x: number; z: number; hw: number; hd: number; rot: number; y: number; h: number; v: number }
 export interface Seg { ax: number; az: number; bx: number; bz: number; w: number }
-interface Cell { boxes: Box[]; segs: Seg[]; water: Seg[] }
+interface Cell { boxes: Box[]; segs: Seg[]; water: Seg[]; shops: THREE.Group[]; shopsBuilt?: boolean }
 
 const cells = new Map<string, Cell>();
 const key = (cx: number, cz: number) => cx + "," + cz;
 const ci = (v: number) => Math.floor(v / CHUNK);
 function cell(cx: number, cz: number): Cell {
   let c = cells.get(key(cx, cz));
-  if (!c) cells.set(key(cx, cz), (c = { boxes: [], segs: [], water: [] }));
+  if (!c) cells.set(key(cx, cz), (c = { boxes: [], segs: [], water: [], shops: [] }));
   return c;
 }
 
@@ -52,9 +54,9 @@ export function nearestRoad(x: number, z: number) {
   return best;
 }
 export const onRoad = (x: number, z: number) => near(x, z, (c) => c.segs).some((s) => segDist(s, x, z).d < s.w / 2 + 1);
-export const groundAt = (x: number, z: number) => (onRoad(x, z) ? deckY(x, z) + 0.15 : terrainY(x, z));
+export const groundAt = (x: number, z: number) => bridgeY(x, z) ?? (onRoad(x, z) ? deckY(x, z) + 0.15 : terrainY(x, z));
 /** Deep water blocks movement unless a road (bridge) crosses it. */
-export const inWater = (x: number, z: number) => riverDistM(x, -z) < RIVER_W - 2 && !onRoad(x, z);
+export const inWater = (x: number, z: number) => riverDistM(x, -z) < RIVER_W - 2 && !onRoad(x, z) && bridgeY(x, z) === null;
 
 export const roadsAround = (x: number, z: number) => near(x, z, (c) => c.segs);
 
@@ -159,6 +161,56 @@ function trees(data: Cell | undefined) {
   });
 }
 
+/** Noise texture so bare ground reads as earth and grass. */
+function grainTexture() {
+  const c = document.createElement("canvas");
+  c.width = c.height = 128;
+  const g = c.getContext("2d")!;
+  g.fillStyle = "#fff";
+  g.fillRect(0, 0, 128, 128);
+  for (let i = 0; i < 2600; i++) {
+    g.fillStyle = `rgba(${60 + (i % 50)},${50 + (i % 40)},20,${0.08 + (i % 5) * 0.04})`;
+    g.fillRect((i * 73) % 128, (i * 151 + (i >> 3)) % 128, 1 + (i % 3), 1 + (i % 2));
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+const tankGeo = new THREE.CylinderGeometry(0.7, 0.7, 1.3, 8).translate(0, 0.65, 0);
+const tankMat = new THREE.MeshLambertMaterial({ color: "#d9dde0" });
+
+/** Water tanks on the flat roofs. */
+function tanks(data: Cell | undefined) {
+  const list = (data?.boxes ?? []).filter((b, i) => i % 3 === 0 && b.hw > 2 && b.hd > 2);
+  const m = new THREE.InstancedMesh(tankGeo, tankMat, list.length);
+  const o = new THREE.Matrix4();
+  list.forEach((b, i) => m.setMatrixAt(i, o.makeTranslation(b.x + (b.v % 3) - 1, b.y + b.h, b.z)));
+  m.computeBoundingSphere();
+  return m;
+}
+
+/** Shop fronts beside the bazaar streets; they are solid like other buildings. */
+function shops(data: Cell | undefined) {
+  const out: THREE.Group[] = [];
+  (data?.segs ?? []).forEach((s, i) => {
+    if (i % 2 || Math.hypot(s.ax - BAZAAR.x, s.az - BAZAAR.z) > 220 || s.w > 10) return;
+    const dx = s.bx - s.ax, dz = s.bz - s.az, l = Math.hypot(dx, dz) || 1;
+    const side = i % 4 ? 1 : -1, off = s.w / 2 + 2.4;
+    const x = s.ax - (dz / l) * off * side, z = s.az + (dx / l) * off * side;
+    const rot = Math.atan2((dz / l) * side, (-dx / l) * side); // front towards the road
+    if (onRoad(x, z) || insideBuilding(x, deckY(x, z) + 1, z) || riverDistM(x, -z) < RIVER_W + 3) return;
+    const shop = makeShop(i + out.length);
+    shop.position.set(x, terrainY(x, z), z);
+    shop.rotation.y = rot;
+    data!.boxes.push({ x, z, hw: 2.5, hd: 1.5, rot, y: deckY(x, z), h: 3.2, v: 0 });
+    data!.shops.push(shop);
+    out.push(shop);
+  });
+  return out;
+}
+
 class Soup {
   pos: number[] = []; col: number[] = []; uv: number[] = [];
   quad(p: number[][], c: THREE.Color, u = 0, v = 0) {
@@ -177,6 +229,7 @@ class Soup {
     g.computeVertexNormals();
     const m = new THREE.Mesh(g, mat);
     m.receiveShadow = true;
+    m.userData.own = true;
     return m;
   }
 }
@@ -185,21 +238,23 @@ export class World {
   group = new THREE.Group();
   private loaded = new Map<string, THREE.Group>();
   private wallMat = new THREE.MeshLambertMaterial({ vertexColors: true, map: windowTexture(), side: THREE.DoubleSide });
+  private groundMat = new THREE.MeshLambertMaterial({ vertexColors: true, map: grainTexture(), side: THREE.DoubleSide });
   private flatMat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
   constructor(private radius: number) {
     index();
+    this.group.add(buildBridge());
   }
 
   private build(cx: number, cz: number) {
     const g = new THREE.Group();
-    const flat = new Soup(), walls = new Soup(), c = new THREE.Color();
+    const ground = new Soup(), flat = new Soup(), walls = new Soup(), c = new THREE.Color();
     const N = 25, st = CHUNK / N;
     for (let i = 0; i < N; i++)
       for (let j = 0; j < N; j++) {
         const x = cx * CHUNK + i * st, z = cz * CHUNK + j * st;
         const d = riverDistM(x + st / 2, -(z + st / 2));
         c.set(d < RIVER_W + 8 ? "#7c8a55" : (i * 7 + j * 13 + cx + cz) % 5 ? "#b3a078" : "#a89670");
-        flat.quad([[x, terrainY(x, z), z], [x, terrainY(x, z + st), z + st], [x + st, terrainY(x + st, z + st), z + st], [x + st, terrainY(x + st, z), z]], c);
+        ground.quad([[x, terrainY(x, z), z], [x, terrainY(x, z + st), z + st], [x + st, terrainY(x + st, z + st), z + st], [x + st, terrainY(x + st, z), z]], c, 2, 2);
       }
     const data = cells.get(key(cx, cz));
     const ribbon = (s: Seg, y: (x: number, z: number) => number, color: string) => {
@@ -223,7 +278,9 @@ export class World {
       }
       flat.quad(k.map(([x, z]) => corner(x, z, top)), c.multiplyScalar(0.72));
     }
-    g.add(flat.mesh(this.flatMat), ...trees(data));
+    // shops are created once per cell and reused when the chunk reloads
+    if (data && !data.shopsBuilt) { data.shopsBuilt = true; shops(data); }
+    g.add(ground.mesh(this.groundMat), flat.mesh(this.flatMat), ...trees(data), tanks(data), ...(data?.shops ?? []));
     const w = walls.mesh(this.wallMat);
     w.castShadow = true;
     g.add(w);
@@ -246,7 +303,7 @@ export class World {
     for (const [k, g] of this.loaded) {
       const [cx, cz] = k.split(",").map(Number);
       if (Math.max(Math.abs(cx - px), Math.abs(cz - pz)) <= R + 1) continue;
-      g.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
+      for (const o of g.children) if (o.userData.own) (o as THREE.Mesh).geometry.dispose();
       this.group.remove(g);
       this.loaded.delete(k);
     }

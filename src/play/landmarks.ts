@@ -1,0 +1,90 @@
+/** Real-scale Delal bridge, bazaar shop fronts with Kurdish signs. */
+import * as THREE from "three";
+import { META } from "../data/zakho";
+import { getRivers, elevationAtM, H_BASE } from "../scene/core";
+import { LANDMARKS } from "../data/landmarks";
+
+// ---- Pira Delal: about 114 m long and 4.7 m wide, crossing the river at right angles
+const LEN = 114, WIDE = 4.7;
+const bridge = (() => {
+  let best = { d: 1e9, x: META.delal.x as number, z: -META.delal.y, ang: 0 };
+  for (const p of getRivers())
+    for (let i = 0; i + 3 < p.length; i += 2) {
+      const x = (p[i] + p[i + 2]) / 2, y = (p[i + 1] + p[i + 3]) / 2;
+      const d = Math.hypot(x - META.delal.x, y - META.delal.y);
+      if (d < best.d) best = { d, x, z: -y, ang: Math.atan2(p[i + 2] - p[i], -(p[i + 3] - p[i + 1])) };
+    }
+  const across = best.ang + Math.PI / 2;
+  return { x: best.x, z: best.z, ux: Math.sin(across), uz: Math.cos(across), base: elevationAtM(best.x, -best.z) - H_BASE };
+})();
+
+/** Deck height above the river-bank level: ramps up to a high point over the big arch. */
+const rise = (s: number) => 9 * Math.max(0, 1 - Math.abs(s) / (LEN / 2)) ** 1.3;
+
+export function bridgeY(x: number, z: number): number | null {
+  const dx = x - bridge.x, dz = z - bridge.z;
+  const s = dx * bridge.ux + dz * bridge.uz, t = -dx * bridge.uz + dz * bridge.ux;
+  return Math.abs(s) <= LEN / 2 && Math.abs(t) <= WIDE / 2 ? bridge.base + rise(s) + 0.2 : null;
+}
+
+export function buildBridge() {
+  const shape = new THREE.Shape();
+  shape.moveTo(-LEN / 2, -3);
+  for (let s = -LEN / 2; s <= LEN / 2; s += 3) shape.lineTo(s, rise(s) + 0.2);
+  shape.lineTo(LEN / 2, -3);
+  // five arches, the central one largest
+  for (const [c, r, h] of [[40, 5, 2], [22, 7, 3.5], [0, 12, 7.5], [-22, 7, 3.5], [-40, 5, 2]]) {
+    const hole = new THREE.Path();
+    hole.moveTo(c - r, -2.9);
+    hole.lineTo(c + r, -2.9);
+    hole.absellipse(c, -2.9, r, h + 2.9, 0, Math.PI, false);
+    shape.holes.push(hole);
+  }
+  const geo = new THREE.ExtrudeGeometry(shape, { depth: WIDE, bevelEnabled: false }).translate(0, 0, -WIDE / 2);
+  const mesh = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: "#b9a27e" }));
+  mesh.position.set(bridge.x, bridge.base, bridge.z);
+  mesh.rotation.y = Math.atan2(-bridge.uz, bridge.ux);
+  mesh.castShadow = mesh.receiveShadow = true;
+  return mesh;
+}
+
+// ---- bazaar shop fronts
+const bazaar = LANDMARKS.find((l) => l.id === "bazaar")!;
+export const BAZAAR = { x: bazaar.mx, z: -bazaar.my };
+const NAMES = ["چایخانەی دەلال", "کەبابخانە", "بازاڕی زێڕ", "نانەواخانە", "کتێبخانە", "شیرینی زاخۆ", "مارکێت", "جلوبەرگی کوردی"];
+const AWNING = ["#a8432f", "#2f6d7a", "#b9853f", "#4f7a46"];
+let signs: THREE.Material[] | null = null;
+const body = new THREE.BoxGeometry(5, 3.2, 3).translate(0, 1.6, 0);
+const door = new THREE.PlaneGeometry(2.2, 2.3).translate(0, 1.15, 1.52);
+const awning = new THREE.BoxGeometry(5.2, 0.15, 1.4).translate(0, 2.55, 2.1);
+const board = new THREE.PlaneGeometry(4.6, 0.7).translate(0, 3.0, 1.55);
+const wallMat = new THREE.MeshLambertMaterial({ color: "#e0cfae" });
+const doorMat = new THREE.MeshLambertMaterial({ color: "#3b2c22" });
+const awnMats = AWNING.map((c) => new THREE.MeshLambertMaterial({ color: c }));
+
+function signMats() {
+  return (signs ??= NAMES.map((name, i) => {
+    const c = document.createElement("canvas");
+    c.width = 512; c.height = 78;
+    const g = c.getContext("2d")!;
+    g.fillStyle = AWNING[i % AWNING.length];
+    g.fillRect(0, 0, 512, 78);
+    g.fillStyle = "#fff6e0";
+    g.font = "bold 46px sans-serif";
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    g.direction = "rtl";
+    g.fillText(name, 256, 42);
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace;
+    return new THREE.MeshBasicMaterial({ map: t });
+  }));
+}
+
+/** One shop; its front (+Z) faces the street. */
+export function makeShop(i: number) {
+  const g = new THREE.Group();
+  g.add(new THREE.Mesh(body, wallMat), new THREE.Mesh(door, doorMat), new THREE.Mesh(awning, awnMats[i % 4]), new THREE.Mesh(board, signMats()[i % NAMES.length]));
+  g.children[0].castShadow = g.children[2].castShadow = true;
+  return g;
+}

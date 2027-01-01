@@ -29,6 +29,14 @@ await p.waitForTimeout(2000);
 const money = await p.evaluate(() => window.__game.job.money);
 if (!(money > 0)) errors.push("delivery did not pay");
 await p.screenshot({ path: "shots/3-delivered.png" });
+// bridge and bazaar views
+const view = async (name, fn) => {
+  await p.evaluate(fn);
+  await p.waitForTimeout(7000);
+  await p.screenshot({ path: `shots/${name}.png` });
+};
+await view("4-delal", () => { const g = window.__game; g.toggleCar(); g.driving = null; g.goTo("delal"); });
+await view("5-bazaar", () => window.__game.goTo("bazaar"));
 console.log(`::notice title=job::money=${money}`);
 const moved = Math.hypot(s.pos.x - before.x, s.pos.z - before.z);
 console.log(`::notice title=smoke::moved=${moved.toFixed(1)}m cars=${s.cars} people=${await p.evaluate(() => window.__game.life.walkers.length)} driving=${s.driving} calls=${s.calls} tris=${s.tris}`);
