@@ -3,6 +3,7 @@ import { META } from "../data/zakho";
 import { Car } from "./car";
 import { makePerson } from "./people";
 import { Life } from "./life";
+import { Delivery } from "./mission";
 import { World, groundAt, nearestRoad, collide, inWater, insideBuilding } from "./world";
 
 export interface Input { x: number; y: number; run: boolean }
@@ -20,6 +21,7 @@ export class Game {
   fps = 60;
   cars: Car[] = [];
   life: Life;
+  job: Delivery;
   driving: Car | null = null;
   private player = makePerson(0x2f7d7a);
   private sun = new THREE.DirectionalLight(0xfff0d8, 2.2);
@@ -62,6 +64,7 @@ export class Game {
       this.scene.add(car.root);
     });
     this.life = new Life(this.scene, mobile ? 24 : 40, mobile ? 7 : 12);
+    this.job = new Delivery(this.scene, this.pos.x, this.pos.z);
     this.raf = requestAnimationFrame(this.frame);
   }
 
@@ -125,6 +128,7 @@ export class Game {
     this.vy -= 12 * dt;
     this.y += this.vy * dt;
     if (this.y <= ground) { this.y = ground; this.vy = 0; }
+    this.job.update(dt, this.pos.x, this.pos.z);
     this.life.update(dt, this.pos.x, this.pos.z, car);
     this.player.root.position.set(this.pos.x, this.y, this.pos.z);
     this.player.root.rotation.y = this.heading;

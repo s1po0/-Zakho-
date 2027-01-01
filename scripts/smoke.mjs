@@ -23,6 +23,13 @@ const s = await p.evaluate(() => {
 });
 await p.waitForTimeout(4000);
 await p.screenshot({ path: "shots/2-drive.png" });
+// teleport onto the target: the delivery must pay out
+await p.evaluate(() => { const g = window.__game; if (g.driving) { g.driving.x = g.job.target.x; g.driving.z = g.job.target.z; } });
+await p.waitForTimeout(2000);
+const money = await p.evaluate(() => window.__game.job.money);
+if (!(money > 0)) errors.push("delivery did not pay");
+await p.screenshot({ path: "shots/3-delivered.png" });
+console.log(`::notice title=job::money=${money}`);
 const moved = Math.hypot(s.pos.x - before.x, s.pos.z - before.z);
 console.log(`::notice title=smoke::moved=${moved.toFixed(1)}m cars=${s.cars} people=${await p.evaluate(() => window.__game.life.walkers.length)} driving=${s.driving} calls=${s.calls} tris=${s.tris}`);
 for (const e of errors.slice(0, 5)) console.log(`::error::${e}`);
