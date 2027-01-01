@@ -8,7 +8,7 @@ const ROAD_W = [14, 12, 10, 8, 6.5, 5, 3]; // by road class
 const WALLS = ["#e6d8bc", "#d9c3a0", "#cfd0c8", "#e3c9b0", "#c9b18d", "#eee6d6", "#bfa98c"];
 
 interface Box { x: number; z: number; hw: number; hd: number; rot: number; y: number; h: number; v: number }
-interface Seg { ax: number; az: number; bx: number; bz: number; w: number }
+export interface Seg { ax: number; az: number; bx: number; bz: number; w: number }
 interface Cell { boxes: Box[]; segs: Seg[]; water: Seg[] }
 
 const cells = new Map<string, Cell>();
@@ -55,6 +55,8 @@ export const onRoad = (x: number, z: number) => near(x, z, (c) => c.segs).some((
 export const groundAt = (x: number, z: number) => (onRoad(x, z) ? deckY(x, z) + 0.15 : terrainY(x, z));
 /** Deep water blocks movement unless a road (bridge) crosses it. */
 export const inWater = (x: number, z: number) => riverDistM(x, -z) < RIVER_W - 2 && !onRoad(x, z);
+
+export const roadsAround = (x: number, z: number) => near(x, z, (c) => c.segs);
 
 /** Push a circle out of nearby buildings. Returns true on contact. */
 export function collide(p: { x: number; z: number }, r: number) {
@@ -122,6 +124,41 @@ function windowTexture() {
   return t;
 }
 
+const trunkGeo = new THREE.CylinderGeometry(0.18, 0.28, 3, 6).translate(0, 1.5, 0);
+const crownGeo = new THREE.IcosahedronGeometry(2, 0).scale(1, 1.4, 1).translate(0, 4.6, 0);
+const trunkMat = new THREE.MeshLambertMaterial({ color: "#6e533a" });
+const crownMat = new THREE.MeshLambertMaterial({ color: "#5b7d3c", flatShading: true });
+
+/** Street trees: beside roads and along the river, never on a road or inside a house. */
+function trees(data: Cell | undefined) {
+  const spots: THREE.Matrix4[] = [];
+  const dummy = new THREE.Object3D();
+  const add = (x: number, z: number, k: number) => {
+    if (onRoad(x, z) || insideBuilding(x, deckY(x, z) + 1, z) || riverDistM(x, -z) < RIVER_W + 2) return;
+    dummy.position.set(x, terrainY(x, z), z);
+    dummy.rotation.y = k;
+    dummy.scale.setScalar(0.75 + (k % 7) / 14);
+    dummy.updateMatrix();
+    spots.push(dummy.matrix.clone());
+  };
+  (data?.segs ?? []).forEach((s, i) => {
+    if (i % 3) return;
+    const dx = s.bx - s.ax, dz = s.bz - s.az, l = Math.hypot(dx, dz) || 1, off = (i % 2 ? 1 : -1) * (s.w / 2 + 2);
+    add(s.ax - (dz / l) * off, s.az + (dx / l) * off, i);
+  });
+  (data?.water ?? []).forEach((s, i) => {
+    const dx = s.bx - s.ax, dz = s.bz - s.az, l = Math.hypot(dx, dz) || 1, off = (i % 2 ? 1 : -1) * (RIVER_W + 5 + (i % 5));
+    add(s.ax - (dz / l) * off, s.az + (dx / l) * off, i);
+  });
+  return [[trunkGeo, trunkMat], [crownGeo, crownMat]].map(([geo, mat]) => {
+    const m = new THREE.InstancedMesh(geo as THREE.BufferGeometry, mat as THREE.Material, spots.length);
+    spots.forEach((s, i) => m.setMatrixAt(i, s));
+    m.castShadow = true;
+    m.computeBoundingSphere();
+    return m;
+  });
+}
+
 class Soup {
   pos: number[] = []; col: number[] = []; uv: number[] = [];
   quad(p: number[][], c: THREE.Color, u = 0, v = 0) {
@@ -186,7 +223,7 @@ export class World {
       }
       flat.quad(k.map(([x, z]) => corner(x, z, top)), c.multiplyScalar(0.72));
     }
-    g.add(flat.mesh(this.flatMat));
+    g.add(flat.mesh(this.flatMat), ...trees(data));
     const w = walls.mesh(this.wallMat);
     w.castShadow = true;
     g.add(w);

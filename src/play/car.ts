@@ -47,6 +47,14 @@ export class Car {
     this.place();
   }
 
+  /** Used by traffic: move to a point on the road. */
+  follow(x: number, z: number, speed: number, dt: number) {
+    this.x = x;
+    this.z = z;
+    for (const w of this.wheels) w.rotateX((speed * dt) / 0.38);
+    this.place();
+  }
+
   private place() {
     const fx = Math.sin(this.heading), fz = Math.cos(this.heading);
     const y = groundAt(this.x, this.z);

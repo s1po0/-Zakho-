@@ -3,6 +3,8 @@ on: [push]
 jobs:
   build:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -14,6 +16,14 @@ jobs:
       - run: npm run build
       - run: npm i --no-save playwright@1.56.1 && npx playwright install --with-deps chromium
       - run: node scripts/smoke.mjs
+      - name: Publish screenshots to the screenshots branch
+        if: github.ref == 'refs/heads/main'
+        run: |
+          cd shots
+          git init -q -b screenshots
+          git add .
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm "screenshots of ${GITHUB_SHA::7}"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" screenshots
       - uses: actions/upload-artifact@v4
         with:
           name: zakho-game
