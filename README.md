@@ -95,6 +95,7 @@ shops and landmarks). It is a playable prototype of the larger game plan below.
 - Map data © OpenStreetMap contributors, ODbL 1.0 (Overpass API).
 - Elevation: AWS Terrain Tiles / Mapzen terrarium format (SRTM, NED).
 - Rendering: three.js. The model is an atlas illustration with exaggerated heights, not a survey.
+- Real CC0 low-poly GLB models in the playable layer: Quaternius & Kenney via [Mint free 3D models](https://github.com/mintdotgg/free-low-poly-models), CC0 1.0 (embedded by `scripts/embed_models.py`).
 
 ## Development
 

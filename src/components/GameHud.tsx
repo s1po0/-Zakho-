@@ -199,7 +199,7 @@ export default function GameHud({
           </div>
         )}
         <p className="mt-1 hidden rounded-full bg-[#081310]/45 px-4 py-1.5 text-[9.5px] uppercase tracking-[0.22em] text-[#f3ecdf]/65 backdrop-blur-sm md:block">
-          WASD move · Shift run · E interact · F car · H horn · drag to look
+          WASD drive/walk · Space brake · E talk/shop · F car · H horn · C camera · T radio
         </p>
       </div>
     </div>

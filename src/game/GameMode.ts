@@ -11,6 +11,7 @@
 import * as THREE from "three";
 import { getBuildings, getRoads, surfaceY } from "../scene/core";
 import { LANDMARKS } from "../data/landmarks";
+import { ModelLibrary, U, type ModelInstance } from "./models";
 
 export type GameAction = "interact" | "car" | "horn";
 
@@ -219,6 +220,7 @@ interface PersonRig {
   legR: THREE.Mesh;
   armL: THREE.Mesh;
   armR: THREE.Mesh;
+  model?: ModelInstance;
 }
 
 function makePerson(shirt: number, pants: number, seed: number, scale = 1): PersonRig {
@@ -335,6 +337,8 @@ function makeCar(color: number, police = false): CarRig {
 // ------------------------------------------------------------------ runtime types
 interface HeroCar {
   rig: CarRig;
+  model?: ModelInstance;
+  sirenBar?: THREE.Group;
   x: number;
   z: number;
   heading: number;
@@ -401,6 +405,15 @@ const SHOP_NAMES = [
   "Pirtûkxane",
 ];
 
+const TALK_LINES = [
+  "سلاو! بەخێربێیت بۆ زاخۆ",
+  "ئەمڕۆ بازاڕ زۆر قەرەباڵغە…",
+  "تەکسییەکەت زۆر جوانە!",
+  "لە پەرا دەلالەوە ڕووبار خۆشە",
+  "چایەک لە چایخانەی دەلال بدۆزەوە",
+  "ڕێگای بێدار لەم لاوەیە",
+];
+
 // ------------------------------------------------------------------ controller
 export class GameMode {
   private opts: Opts;
@@ -439,6 +452,13 @@ export class GameMode {
   private ac: AudioContext | null = null;
   private disposed = false;
   private rnd = rng(99173);
+  private models = new ModelLibrary();
+  /** True once the real CC0 GLB models have replaced the placeholder boxes. */
+  modelsReady = false;
+  private closeCamera = false;
+  private radioOn = false;
+  private radioTimer = 0;
+  private radioStep = 0;
   private objective = "Explore Zakho — follow the brass rings";
   private deliveryTarget: THREE.Vector3 | null = null;
   private boardPos = new THREE.Vector3();
@@ -448,6 +468,7 @@ export class GameMode {
     this.group.name = "zakho-game";
     opts.scene.add(this.group);
     this.buildWorld();
+    void this.loadRealModels();
     this.bindInput();
     this.updateCamera(1); // snap straight into the elevated chase framing
     this.pushHud(true);
@@ -655,17 +676,119 @@ export class GameMode {
     this.group.add(this.beacon);
   }
 
+  // ------------------------------------------------------------ real GLB models
+  private async loadRealModels() {
+    try {
+      await this.models.loadAll();
+      if (this.disposed) return;
+      // Match the atlas' stylised rig sizes (see makePerson/makeCar) so camera,
+      // checkpoints and interactions keep working; meshes/anims are the real GLBs.
+      this.swapPerson(this.player, "man-with-a-beard", 0.092);
+      const people: Array<[string, number]> = [
+        ["blonde-woman", 0.088],
+        ["boy-with-a-cap", 0.072],
+        ["man-with-a-beard", 0.092],
+        ["police-officer", 0.09],
+      ];
+      this.npcs.forEach((n, i) => this.swapPerson(n.rig, people[i % people.length][0], people[i % people.length][1]));
+      const cars = ["city-taxi", "family-car", "hatchback", "luxury-suv"];
+      let ci = 0;
+      for (const c of this.cars) {
+        this.swapCar(c, c.police ? "police-car-with-lights" : cars[ci++ % cars.length]);
+      }
+      this.addStreetProps();
+      this.modelsReady = true;
+      this.pushHud(true);
+    } catch (e) {
+      console.warn("Zakho GLB models unavailable, keeping procedural actors", e);
+    }
+  }
+
+  private swapPerson(rig: PersonRig, name: string, fit = 0.09) {
+    const inst = this.models.create(name, { fit });
+    for (const child of [...rig.root.children]) rig.root.remove(child);
+    rig.root.add(inst.root);
+    rig.model = inst;
+  }
+
+  private swapCar(c: HeroCar, name: string) {
+    const inst = this.models.create(name, { fit: name === "hatchback" ? 0.05 : 0.058, fitAxis: "length" });
+    for (const child of [...c.rig.root.children]) c.rig.root.remove(child);
+    c.rig.root.add(inst.root);
+    c.model = inst;
+    if (name === "city-taxi") {
+      // roof taxi sign, warm brass glow
+      const sign = new THREE.Mesh(
+        new THREE.BoxGeometry(0.005, 0.0025, 0.002),
+        new THREE.MeshStandardMaterial({ color: 0xffe2a6, emissive: 0xffc46b, emissiveIntensity: 1.1 })
+      );
+      sign.position.set(0, 0.028, 0);
+      c.rig.root.add(sign);
+    }
+    if (c.police) {
+      // alternating red/blue light bar above the real police car
+      const bar = new THREE.Group();
+      const blue = new THREE.MeshStandardMaterial({ color: 0x2050b0, emissive: 0x3068ff, emissiveIntensity: 2 });
+      const red = new THREE.MeshStandardMaterial({ color: 0xb02020, emissive: 0xff3b30, emissiveIntensity: 2 });
+      const b1 = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.0025, 0.003), blue);
+      b1.position.x = -0.003;
+      const b2 = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.0025, 0.003), red);
+      b2.position.x = 0.003;
+      bar.add(b1, b2, new THREE.Mesh(
+        new THREE.BoxGeometry(0.011, 0.001, 0.004),
+        new THREE.MeshStandardMaterial({ color: 0x222428, roughness: 0.5 })
+      ));
+      bar.position.set(0, 0.027, 0);
+      c.rig.root.add(bar);
+      c.sirenBar = bar;
+    }
+  }
+
+  private spinWheels(c: HeroCar, speed: number, dt: number, steer = 0) {
+    if (c.model) {
+      for (const w of c.model.wheels) w.rotation.x += (speed * dt) / (U * 0.35);
+      for (const w of c.model.frontWheels) w.rotation.y = (w.userData.baseRotY as number ?? 0) + steer * 0.35;
+    } else {
+      for (const w of c.rig.wheels) w.rotation.x += speed * dt * 6;
+      if (steer) for (const w of c.rig.steers) w.rotation.y = steer * 0.4;
+    }
+  }
+
+  /** A few real CC0 market stalls and street benches around the bazaar. */
+  private addStreetProps() {
+    const places: Array<{ x: number; z: number; name: string; fit: number }> = [];
+    for (const s of this.shops.slice(0, 6)) {
+      places.push({ x: s.pos.x + 0.045, z: s.pos.z + 0.03, name: "green-market-stall", fit: 0.12 });
+    }
+    for (let i = 0; i < 6; i++) {
+      const s = this.shops[(i * 2 + 1) % Math.max(1, this.shops.length)];
+      if (!s) break;
+      places.push({ x: s.pos.x - 0.055, z: s.pos.z - 0.02, name: "city-bench", fit: 0.045 });
+    }
+    for (const p of places) {
+      const prop = this.models.create(p.name, { fit: p.fit });
+      prop.root.position.set(p.x, surfaceY(p.x, p.z), p.z);
+      prop.root.rotation.y = this.rnd() * Math.PI * 2;
+      this.group.add(prop.root);
+    }
+  }
+
   // ------------------------------------------------------------ input
   private onKeyDown = (e: KeyboardEvent) => {
     if (this.disposed) return;
     const code = e.code;
-    if (["KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].includes(code)) {
+    if (["KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space", "KeyC", "KeyT"].includes(code)) {
       e.preventDefault();
     }
     if (!e.repeat) {
       if (code === "KeyE") this.action("interact");
       if (code === "KeyF") this.action("car");
       if (code === "KeyH") this.action("horn");
+      if (code === "KeyC") this.closeCamera = !this.closeCamera;
+      if (code === "KeyT") {
+        this.radioOn = !this.radioOn;
+        this.toast(this.radioOn ? "📻 ڕادیۆ کرایەوە — Radio on" : "📻 ڕادیۆ وەستا — Radio off", 1.8);
+      }
     }
     this.keys.add(code);
   };
@@ -750,6 +873,20 @@ export class GameMode {
       return;
     }
     if (a === "interact") {
+      // talk to a nearby person (inspired by ڕاست هەڕە)
+      let nearest: Npc | null = null;
+      let nd = 0.16;
+      for (const n of this.npcs) {
+        if (n.knocked > 0) continue;
+        const d = Math.hypot(n.x - this.px, n.z - this.pz);
+        if (d < nd) { nd = d; nearest = n; }
+      }
+      if (nearest) {
+        const line = TALK_LINES[Math.floor(this.rnd() * TALK_LINES.length)];
+        this.toast(`💬 ${line}`, 3.2);
+        this.beep(420, 0.07, "sine", 0.035, 600);
+        return;
+      }
       // shops first
       let shop: Shop | null = null;
       let sd = 0.13;
@@ -890,6 +1027,20 @@ export class GameMode {
       mz /= ml;
     }
 
+    // skeletal animation for real CC0 characters
+    this.player.model?.mixer?.update(dt);
+    for (const n of this.npcs) n.rig.model?.mixer?.update(dt);
+
+    if (this.radioOn) {
+      this.radioTimer += dt;
+      if (this.radioTimer > 0.36) {
+        this.radioTimer = 0;
+        const melody = [392, 440, 523, 587, 523, 440, 392, 330, 392, 523, 659, 587];
+        const f = melody[this.radioStep++ % melody.length];
+        this.beep(f, 0.26, "triangle", 0.016);
+      }
+    }
+
     if (this.activeCar) this.updateActiveCar(dt, mx, mz);
     else this.updateOnFoot(dt, mx, mz);
 
@@ -954,13 +1105,18 @@ export class GameMode {
       this.walkPhase += dt * (running ? 13 : 8.5);
     }
     const rig = this.player;
-    rig.root.position.set(this.px, surfaceY(this.px, this.pz) + (moving ? Math.abs(Math.sin(this.walkPhase)) * 0.004 : 0), this.pz);
+    const bob = rig.model ? 0 : (moving ? Math.abs(Math.sin(this.walkPhase)) * 0.004 : 0);
+    rig.root.position.set(this.px, surfaceY(this.px, this.pz) + bob, this.pz);
     rig.root.rotation.y = this.pHeading;
-    const sw = moving ? Math.sin(this.walkPhase) * 0.55 : 0;
-    rig.legL.rotation.x = sw;
-    rig.legR.rotation.x = -sw;
-    rig.armL.rotation.x = -sw * 0.7;
-    rig.armR.rotation.x = sw * 0.7;
+    if (rig.model) {
+      this.models.play(rig.model, moving ? (running ? "sprint" : "walk") : "idle", running ? 1.15 : 1);
+    } else {
+      const sw = moving ? Math.sin(this.walkPhase) * 0.55 : 0;
+      rig.legL.rotation.x = sw;
+      rig.legR.rotation.x = -sw;
+      rig.armL.rotation.x = -sw * 0.7;
+      rig.armR.rotation.x = sw * 0.7;
+    }
     this.footRing.position.set(this.px, surfaceY(this.px, this.pz) + 0.014, this.pz);
     this.footRing.scale.setScalar(1 + Math.sin(performance.now() / 300) * 0.08);
 
@@ -975,6 +1131,7 @@ export class GameMode {
     const c = this.activeCar!;
     const throttle = mz; // +1 W
     const steer = mx; // +1 D
+    const handbrake = this.keys.has("Space");
     if (throttle > 0.1) c.speed += 0.5 * dt;
     else if (throttle < -0.1) {
       if (c.speed > 0.05) c.speed -= 0.9 * dt;
@@ -983,8 +1140,9 @@ export class GameMode {
       c.speed *= Math.exp(-1.9 * dt);
       if (Math.abs(c.speed) < 0.004) c.speed = 0;
     }
+    if (handbrake) c.speed *= Math.exp(-2.6 * dt);
     c.speed = Math.max(-0.26, Math.min(0.6, c.speed));
-    const steerPower = Math.max(0.18, Math.min(1, Math.abs(c.speed) / 0.16));
+    const steerPower = Math.max(0.18, Math.min(1, Math.abs(c.speed) / 0.16)) * (handbrake ? 1.55 : 1);
     c.heading += steer * 2.0 * steerPower * dt * (c.speed >= 0 ? 1 : -1);
     c.x += Math.sin(c.heading) * c.speed * dt;
     c.z += Math.cos(c.heading) * c.speed * dt;
@@ -1019,8 +1177,7 @@ export class GameMode {
     const y = surfaceY(c.x, c.z);
     c.rig.root.position.set(c.x, y, c.z);
     c.rig.root.rotation.y = c.heading;
-    for (const w of c.rig.wheels) w.rotation.x += c.speed * dt * 6;
-    for (const w of c.rig.steers) w.rotation.y = steer * 0.4;
+    this.spinWheels(c, c.speed, dt, steer);
     this.camYaw = lerpAngle(this.camYaw, c.heading + Math.PI, 1 - Math.exp(-4.5 * dt));
   }
 
@@ -1139,15 +1296,20 @@ export class GameMode {
         c.speed *= Math.exp(-3 * dt);
       }
       // alternating red / blue light bar
+      const chase = this.stats.stars > 0 && !!this.activeCar;
+      const flash = Math.sin(t * (chase ? 16 : 5) + idx * 1.7);
       if (c.rig.siren) {
-        const chase = this.stats.stars > 0 && !!this.activeCar;
-        const flash = Math.sin(t * (chase ? 16 : 5) + idx * 1.7);
         c.rig.siren[0].emissiveIntensity = chase ? (flash > 0 ? 3.4 : 0.2) : 0.85;
         c.rig.siren[1].emissiveIntensity = chase ? (flash <= 0 ? 3.4 : 0.2) : 0.85;
       }
+      if (c.sirenBar) {
+        const m = c.sirenBar.children;
+        ((m[0] as THREE.Mesh).material as THREE.MeshStandardMaterial).emissiveIntensity = chase ? (flash > 0 ? 3.6 : 0.15) : 0.8;
+        ((m[1] as THREE.Mesh).material as THREE.MeshStandardMaterial).emissiveIntensity = chase ? (flash <= 0 ? 3.6 : 0.15) : 0.8;
+      }
       c.rig.root.position.set(c.x, surfaceY(c.x, c.z), c.z);
       c.rig.root.rotation.y = c.heading;
-      for (const w of c.rig.wheels) w.rotation.x += c.speed * dt * 6;
+      this.spinWheels(c, c.speed, dt);
     }
   }
 
@@ -1182,12 +1344,17 @@ export class GameMode {
         n.heading = Math.atan2(s.bx - s.ax, s.bz - s.az) + (n.dir < 0 ? Math.PI : 0);
       }
       n.phase += dt * 7;
-      const sw = Math.sin(n.phase) * 0.5;
-      n.rig.legL.rotation.x = sw;
-      n.rig.legR.rotation.x = -sw;
-      n.rig.armL.rotation.x = -sw * 0.6;
-      n.rig.armR.rotation.x = sw * 0.6;
-      n.rig.root.position.set(n.x, surfaceY(n.x, n.z) + Math.abs(Math.sin(n.phase)) * 0.003, n.z);
+      if (n.rig.model) {
+        this.models.play(n.rig.model, "walk", 0.85 + n.speed * 4);
+      } else {
+        const sw = Math.sin(n.phase) * 0.5;
+        n.rig.legL.rotation.x = sw;
+        n.rig.legR.rotation.x = -sw;
+        n.rig.armL.rotation.x = -sw * 0.6;
+        n.rig.armR.rotation.x = sw * 0.6;
+      }
+      const bob = n.rig.model ? 0 : Math.abs(Math.sin(n.phase)) * 0.003;
+      n.rig.root.position.set(n.x, surfaceY(n.x, n.z) + bob, n.z);
       n.rig.root.rotation.y = n.heading;
       void t;
     }
@@ -1296,8 +1463,8 @@ export class GameMode {
     const ax = this.activeCar ? this.activeCar.x : this.px;
     const az = this.activeCar ? this.activeCar.z : this.pz;
     const yaw = this.activeCar ? this.activeCar.heading + Math.PI : this.camYaw;
-    const back = 1.35;
-    const up = 1.8;
+    const back = this.closeCamera ? 0.78 : 1.35;
+    const up = this.closeCamera ? 0.72 : 1.8;
     tx = ax + Math.sin(yaw) * back;
     tz = az + Math.cos(yaw) * back;
     const gy = surfaceY(ax, az);

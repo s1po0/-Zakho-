@@ -41,13 +41,18 @@ try {
 
   note("game");
   await p.evaluate(() => window.__zakho.startGame(() => {}));
-  await p.waitForTimeout(3000);
+  await p.waitForFunction(() => window.__zakhoGame?.modelsReady, null, { timeout: 40000 });
+  await p.waitForTimeout(2500);
   await p.screenshot({ path: "shots/game.png" });
   const gameStats = await p.evaluate(() => ({ ...window.__zakho.stats }));
   note("pursuit");
   await p.evaluate(() => window.__zakhoGame?.startPursuit());
   await p.waitForTimeout(2400);
   await p.screenshot({ path: "shots/game-pursuit.png" });
+  note("close camera");
+  await p.keyboard.press("KeyC");
+  await p.waitForTimeout(1800);
+  await p.screenshot({ path: "shots/game-close.png" });
   note(
     `done landmarks=${stats.landmarkBatch.meshesBefore}->${stats.landmarkBatch.meshesAfter} ` +
       `batches=${stats.landmarkBatch.batches} gameCalls=${gameStats.calls}`
