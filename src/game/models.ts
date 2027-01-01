@@ -27,7 +27,8 @@ interface Template {
   animations: THREE.AnimationClip[];
 }
 
-const NAMES = Object.keys(MODEL_B64);
+const KEY = (n: string) => (n.endsWith(".glb") ? n.slice(0, -4) : n);
+const NAMES = Array.from(new Set(Object.keys(MODEL_B64).map(KEY)));
 
 /** Target real-world size in world units (horizontal length for cars, height for others). */
 function measure(root: THREE.Object3D, property: "length" | "height"): number {
@@ -47,9 +48,10 @@ export class ModelLibrary {
   }
 
   private async load(name: string): Promise<Template> {
-    const hit = this.cache.get(name);
+    const key = KEY(name);
+    const hit = this.cache.get(key);
     if (hit) return hit;
-    const b64 = MODEL_B64[name];
+    const b64 = MODEL_B64[key];
     if (!b64) throw new Error(`unknown model: ${name}`);
     const bin = atob(b64);
     const bytes = new Uint8Array(bin.length);
@@ -58,7 +60,7 @@ export class ModelLibrary {
       this.loader.parse(bytes.buffer, "", res, rej)
     );
     const tpl = { scene: gltf.scene, animations: gltf.animations };
-    this.cache.set(name, tpl);
+    this.cache.set(key, tpl);
     return tpl;
   }
 
@@ -66,7 +68,7 @@ export class ModelLibrary {
    *  `heightM`/`lengthM` use real metres (×U); `fit` sets the target size in
    *  world units directly so actors can match the atlas' stylised rig sizes. */
   create(name: string, opts: { heightM?: number; lengthM?: number; scale?: number; fit?: number; fitAxis?: "length" | "height" } = {}): ModelInstance {
-    const tpl = this.cache.get(name);
+    const tpl = this.cache.get(KEY(name));
     if (!tpl) throw new Error(`model not loaded: ${name}`);
     const root = cloneSkinned(tpl.scene) as THREE.Group;
     root.name = name;

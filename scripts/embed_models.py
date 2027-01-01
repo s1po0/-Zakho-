@@ -21,7 +21,7 @@ def main():
     ]
     for f in files:
         b64 = base64.b64encode(f.read_bytes()).decode("ascii")
-        lines.append(f'  "{f.name}": "{b64}",')
+        lines.append(f'  "{f.stem}": "{b64}",')
     lines.append("};")
     OUT.write_text("\n".join(lines) + "\n")
     print(f"packed {len(files)} models -> {OUT} ({OUT.stat().st_size // 1024} KB)")
