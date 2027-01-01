@@ -13,6 +13,7 @@ import { buildLandmarks } from "./landmarks";
 import { batchStatics, type BatchStats } from "./batch";
 import { createZakhoEnvironment, tuneEnvMapIntensity, type EnvironmentSet } from "./ibl";
 import { WaterReflections } from "./reflections";
+import { ZakhoPostFX } from "./postfx";
 import { makeCloudShadowTexture } from "./textures";
 import { GameMode, type GameHudState, type GameAction } from "../game/GameMode";
 
@@ -155,6 +156,7 @@ export class ZakhoScene {
   private landmarkBatch: BatchStats = { meshesBefore: 0, meshesAfter: 0, batches: 0 };
   private env: EnvironmentSet;
   private reflections: WaterReflections;
+  private postfx: ZakhoPostFX;
 
   constructor(container: HTMLElement, opts: SceneOptions = {}) {
     this.container = container;
@@ -313,6 +315,9 @@ export class ZakhoScene {
     this.applyLook(0);
 
     // ------------------------------------------------------------ sizing / loop
+    this.postfx = new ZakhoPostFX(renderer, this.scene, this.camera, this.width, this.height);
+    if (this.reduced) this.postfx.setEnabled(false);
+
     this.ro = new ResizeObserver(() => this.resize());
     this.ro.observe(container);
     this.resize(true);
@@ -348,6 +353,7 @@ export class ZakhoScene {
     this.width = w;
     this.height = h;
     this.renderer.setSize(w, h, false);
+    this.postfx?.setSize(w, h);
     this.camera.aspect = w / h;
     // widen the home framing on tall, narrow screens
     const aspect = w / h;
@@ -396,6 +402,7 @@ export class ZakhoScene {
     // close third-person camera needs a near plane that does not clip the actor
     this.camera.near = 0.02;
     this.camera.updateProjectionMatrix();
+    this.postfx.reset();
     this.game = new GameMode({
       scene: this.scene,
       camera: this.camera,
@@ -412,6 +419,7 @@ export class ZakhoScene {
     this.game = null;
     this.camera.near = 0.25;
     this.camera.updateProjectionMatrix();
+    this.postfx.reset();
     this.controls.enabled = true;
     this.controls.autoRotate = this.autoRotate && !this.reduced;
   }
@@ -768,7 +776,7 @@ export class ZakhoScene {
     this.reflections?.setTime(this.time);
     this.updateRing(this.time);
     this.camera.updateMatrixWorld();
-    this.renderer.render(this.scene, this.camera);
+    this.postfx.render(dt);
     this.updateLabels();
 
     if (!this.readyFired) {
@@ -797,6 +805,7 @@ export class ZakhoScene {
         mm.dispose();
       }
     });
+    this.postfx?.dispose();
     this.reflections?.dispose();
     this.env?.dispose();
     this.renderer.dispose();
