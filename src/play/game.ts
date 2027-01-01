@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { META } from "../data/zakho";
 import { Car } from "./car";
+import { Instancer } from "./instancer";
 import { makePerson } from "./people";
 import { Life } from "./life";
 import { Delivery } from "./mission";
@@ -23,6 +24,7 @@ export class Game {
   fps = 60;
   cars: Car[] = [];
   life: Life;
+  private actors = new Instancer(this.scene);
   job: Delivery;
   sound = new Sound();
   paused = true;
@@ -62,16 +64,17 @@ export class Game {
     this.yaw = this.heading = road?.ang ?? 0;
     this.world.update(this.pos.x, this.pos.z, 9);
     this.y = groundAt(this.pos.x, this.pos.z);
-    this.scene.add(this.world.group, this.player.root);
+    this.scene.add(this.world.group);
+    this.actors.add(this.player.root);
     const colors = [0xe8b53a, 0x9c3f30, 0x3f6f8f, 0xe8e4da, 0x2f2f33, 0x7a8f5a];
     colors.forEach((c, i) => {
       const r = nearestRoad(this.pos.x + Math.sin(this.heading) * (10 + i * 14), this.pos.z + Math.cos(this.heading) * (10 + i * 14));
       if (!r) return;
       const car = new Car(r.x, r.z, r.ang, c);
       this.cars.push(car);
-      this.scene.add(car.root);
+      this.actors.add(car.root);
     });
-    this.life = new Life(this.scene, mobile ? 24 : 40, mobile ? 7 : 12);
+    this.life = new Life(this.actors, mobile ? 24 : 40, mobile ? 7 : 12);
     this.job = new Delivery(this.scene, this.pos.x, this.pos.z);
     this.raf = requestAnimationFrame(this.frame);
   }
@@ -132,7 +135,7 @@ export class Game {
     if (this.paused) {
       this.sound.drive(null);
       this.updateCamera(5.5, 1.6);
-      this.renderer.render(this.scene, this.camera);
+      this.draw();
       this.onFrame();
       this.raf = requestAnimationFrame(this.frame);
       return;
@@ -179,10 +182,15 @@ export class Game {
     const a = ((this.hour - 6) / 24) * Math.PI * 2;
     this.sun.position.set(this.pos.x - Math.cos(a) * 140, this.y + Math.max(20, Math.sin(a) * 160), this.pos.z + 60);
     this.sun.target.position.set(this.pos.x, this.y, this.pos.z);
-    this.renderer.render(this.scene, this.camera);
+    this.draw();
     this.onFrame();
     this.raf = requestAnimationFrame(this.frame);
   };
+
+  private draw() {
+    this.actors.sync();
+    this.renderer.render(this.scene, this.camera);
+  }
 
   private sky(dt: number) {
     this.hour = (this.hour + (dt * 24) / 480) % 24;

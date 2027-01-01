@@ -1,5 +1,6 @@
 /** Real-scale Delal bridge, bazaar shop fronts with Kurdish signs. */
 import * as THREE from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { META } from "../data/zakho";
 import { getRivers, elevationAtM, H_BASE } from "../scene/core";
 import { LANDMARKS } from "../data/landmarks";
@@ -64,38 +65,62 @@ const bazaar = LANDMARKS.find((l) => l.id === "bazaar")!;
 export const BAZAAR = { x: bazaar.mx, z: -bazaar.my };
 const NAMES = ["چایخانەی دەلال", "کەبابخانە", "بازاڕی زێڕ", "نانەواخانە", "کتێبخانە", "شیرینی زاخۆ", "مارکێت", "جلوبەرگی کوردی"];
 const AWNING = ["#a8432f", "#2f6d7a", "#b9853f", "#4f7a46"];
-let signs: THREE.Material[] | null = null;
 const body = new THREE.BoxGeometry(5, 3.2, 3).translate(0, 1.6, 0);
 const door = new THREE.PlaneGeometry(2.2, 2.3).translate(0, 1.15, 1.52);
 const awning = new THREE.BoxGeometry(5.2, 0.15, 1.4).translate(0, 2.55, 2.1);
 const board = new THREE.PlaneGeometry(4.6, 0.7).translate(0, 3.0, 1.55);
 const wallMat = new THREE.MeshLambertMaterial({ color: "#e0cfae" });
 const doorMat = new THREE.MeshLambertMaterial({ color: "#3b2c22" });
-const awnMats = AWNING.map((c) => new THREE.MeshLambertMaterial({ color: c }));
+const awnMat = new THREE.MeshLambertMaterial();
+let signs: THREE.Material | null = null;
 
-function signMats() {
-  return (signs ??= NAMES.map((name, i) => {
-    const c = document.createElement("canvas");
-    c.width = 512; c.height = 78;
-    const g = c.getContext("2d")!;
+/** All shop signs in one texture, one row per name. */
+function signAtlas() {
+  if (signs) return signs;
+  const c = document.createElement("canvas");
+  c.width = 512; c.height = 78 * NAMES.length;
+  const g = c.getContext("2d")!;
+  g.font = "bold 46px sans-serif";
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  g.direction = "rtl";
+  NAMES.forEach((name, i) => {
     g.fillStyle = AWNING[i % AWNING.length];
-    g.fillRect(0, 0, 512, 78);
+    g.fillRect(0, i * 78, 512, 78);
     g.fillStyle = "#fff6e0";
-    g.font = "bold 46px sans-serif";
-    g.textAlign = "center";
-    g.textBaseline = "middle";
-    g.direction = "rtl";
-    g.fillText(name, 256, 42);
-    const t = new THREE.CanvasTexture(c);
-    t.colorSpace = THREE.SRGBColorSpace;
-    return new THREE.MeshBasicMaterial({ map: t });
-  }));
+    g.fillText(name, 256, i * 78 + 42);
+  });
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  return (signs = new THREE.MeshBasicMaterial({ map: t }));
 }
 
-/** One shop; its front (+Z) faces the street. */
-export function makeShop(i: number) {
-  const g = new THREE.Group();
-  g.add(new THREE.Mesh(body, wallMat), new THREE.Mesh(door, doorMat), new THREE.Mesh(awning, awnMats[i % 4]), new THREE.Mesh(board, signMats()[i % NAMES.length]));
-  g.children[0].castShadow = g.children[2].castShadow = true;
-  return g;
+export interface Shop { x: number; y: number; z: number; rot: number; i: number }
+
+/** All shops of one chunk in four draw calls; each front (+Z) faces its street. */
+export function buildShops(list: Shop[]) {
+  if (!list.length) return [];
+  const o = new THREE.Object3D(), color = new THREE.Color();
+  const [walls, doors, awnings] = [[body, wallMat], [door, doorMat], [awning, awnMat]].map(
+    ([geo, mat]) => new THREE.InstancedMesh(geo as THREE.BufferGeometry, mat as THREE.Material, list.length)
+  );
+  const boards: THREE.BufferGeometry[] = [];
+  list.forEach((s, n) => {
+    o.position.set(s.x, s.y, s.z);
+    o.rotation.y = s.rot;
+    o.updateMatrix();
+    for (const m of [walls, doors, awnings]) m.setMatrixAt(n, o.matrix);
+    awnings.setColorAt(n, color.set(AWNING[s.i % AWNING.length]));
+    const row = s.i % NAMES.length, b = board.clone().applyMatrix4(o.matrix);
+    const uv = b.getAttribute("uv");
+    for (let k = 0; k < uv.count; k++) uv.setY(k, 1 - (row + 1 - uv.getY(k)) / NAMES.length);
+    boards.push(b);
+  });
+  walls.castShadow = awnings.castShadow = true;
+  for (const m of [walls, doors, awnings]) m.computeBoundingSphere();
+  const sign = new THREE.Mesh(mergeGeometries(boards)!, signAtlas());
+  sign.userData.own = true;
+  boards.forEach((b) => b.dispose());
+  return [walls, doors, awnings, sign];
 }

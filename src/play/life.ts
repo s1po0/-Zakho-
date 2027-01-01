@@ -1,8 +1,8 @@
 /** Pedestrians and traffic that follow the real street segments around the player. */
-import * as THREE from "three";
 import { roadsAround, groundAt, type Seg } from "./world";
 import { Car } from "./car";
 import { makePerson } from "./people";
+import type { Instancer } from "./instancer";
 
 interface Agent { seg: Seg; t: number; dir: 1 | -1 }
 type Walker = Agent & { rig: ReturnType<typeof makePerson>; speed: number; phase: number; flee: number; x: number; z: number };
@@ -55,14 +55,14 @@ function spawn(x: number, z: number, min: number, minWidth = 0): Agent | null {
 export class Life {
   walkers: Walker[] = [];
   drivers: Driver[] = [];
-  constructor(private scene: THREE.Scene, private people = 40, private traffic = 12) {}
+  constructor(private actors: Instancer, private people = 40, private traffic = 12) {}
 
   update(dt: number, px: number, pz: number, playerCar: Car | null) {
     if (this.walkers.length < this.people) {
       const a = spawn(px, pz, 8);
       if (a) {
         const rig = makePerson(pick(SHIRTS));
-        this.scene.add(rig.root);
+        this.actors.add(rig.root);
         this.walkers.push({ ...a, rig, speed: 1 + Math.random() * 0.8, phase: Math.random() * 6, flee: 0, x: 0, z: 0 });
       }
     }
@@ -71,7 +71,7 @@ export class Life {
       if (a) {
         const p = place(a, a.seg.w / 4);
         const car = new Car(p.x, p.z, p.h, pick(SHIRTS));
-        this.scene.add(car.root);
+        this.actors.add(car.root);
         this.drivers.push({ ...a, car, speed: 0 });
       }
     }

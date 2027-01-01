@@ -2,7 +2,7 @@
 import * as THREE from "three";
 import { M2U, H_BASE, elevationAtM, riverDistM, getBuildings, getRoads, getRivers } from "../scene/core";
 
-import { nearBridge, bridgeY, buildBridge, makeShop, BAZAAR } from "./landmarks";
+import { nearBridge, bridgeY, buildBridge, buildShops, BAZAAR, type Shop } from "./landmarks";
 
 export const CHUNK = 250;
 const RIVER_W = 16; // half width, metres
@@ -11,7 +11,7 @@ const WALLS = ["#e6d8bc", "#d9c3a0", "#cfd0c8", "#e3c9b0", "#c9b18d", "#eee6d6",
 
 interface Box { x: number; z: number; hw: number; hd: number; rot: number; y: number; h: number; v: number }
 export interface Seg { ax: number; az: number; bx: number; bz: number; w: number }
-interface Cell { boxes: Box[]; segs: Seg[]; water: Seg[]; shops: THREE.Group[]; shopsBuilt?: boolean }
+interface Cell { boxes: Box[]; segs: Seg[]; water: Seg[]; shops: Shop[]; shopsBuilt?: boolean }
 
 const cells = new Map<string, Cell>();
 const key = (cx: number, cz: number) => cx + "," + cz;
@@ -195,7 +195,6 @@ function tanks(data: Cell | undefined) {
 
 /** Shop fronts beside the bazaar streets; they are solid like other buildings. */
 function shops(data: Cell | undefined) {
-  const out: THREE.Group[] = [];
   (data?.segs ?? []).forEach((s, i) => {
     if (i % 2 || Math.hypot(s.ax - BAZAAR.x, s.az - BAZAAR.z) > 220 || s.w > 10) return;
     const dx = s.bx - s.ax, dz = s.bz - s.az, l = Math.hypot(dx, dz) || 1;
@@ -203,14 +202,9 @@ function shops(data: Cell | undefined) {
     const x = s.ax - (dz / l) * off * side, z = s.az + (dx / l) * off * side;
     const rot = Math.atan2((dz / l) * side, (-dx / l) * side); // front towards the road
     if (onRoad(x, z) || insideBuilding(x, deckY(x, z) + 1, z) || riverDistM(x, -z) < RIVER_W + 3) return;
-    const shop = makeShop(i + out.length);
-    shop.position.set(x, terrainY(x, z), z);
-    shop.rotation.y = rot;
     data!.boxes.push({ x, z, hw: 2.5, hd: 1.5, rot, y: deckY(x, z), h: 3.2, v: 0 });
-    data!.shops.push(shop);
-    out.push(shop);
+    data!.shops.push({ x, y: terrainY(x, z), z, rot, i: i + data!.shops.length });
   });
-  return out;
 }
 
 function glowTexture() {
@@ -295,7 +289,7 @@ export class World {
     }
     // shops are created once per cell and reused when the chunk reloads
     if (data && !data.shopsBuilt) { data.shopsBuilt = true; shops(data); }
-    g.add(ground.mesh(this.groundMat), flat.mesh(this.flatMat), ...trees(data), tanks(data), ...(data?.shops ?? []));
+    g.add(ground.mesh(this.groundMat), flat.mesh(this.flatMat), ...trees(data), tanks(data), ...buildShops(data?.shops ?? []));
     const w = walls.mesh(this.wallMat);
     w.castShadow = true;
     g.add(w);
@@ -323,7 +317,10 @@ export class World {
     for (const [k, g] of this.loaded) {
       const [cx, cz] = k.split(",").map(Number);
       if (Math.max(Math.abs(cx - px), Math.abs(cz - pz)) <= R + 1) continue;
-      for (const o of g.children) if (o.userData.own) (o as THREE.Mesh).geometry.dispose();
+      for (const o of g.children) {
+        if (o.userData.own) (o as THREE.Mesh).geometry.dispose();
+        if ((o as THREE.InstancedMesh).isInstancedMesh) (o as THREE.InstancedMesh).dispose(); // free instance buffers
+      }
       this.group.remove(g);
       this.loaded.delete(k);
     }

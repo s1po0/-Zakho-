@@ -1,5 +1,11 @@
 import * as THREE from "three";
 import { collide, inWater, groundAt } from "./world";
+import { part } from "./instancer";
+
+const BODY = new THREE.BoxGeometry(1.8, 0.6, 4.4);
+const CABIN = new THREE.BoxGeometry(1.65, 0.6, 2.2);
+const ROOF = new THREE.BoxGeometry(1.7, 0.08, 1.8);
+const WHEEL = new THREE.CylinderGeometry(0.38, 0.38, 0.3, 14).rotateZ(Math.PI / 2);
 
 /** Arcade car: 4.4 x 1.8 m, forward = +Z rotated by heading. */
 export class Car {
@@ -8,17 +14,15 @@ export class Car {
   private wheels: THREE.Mesh[] = [];
   constructor(public x: number, public z: number, public heading: number, color: number) {
     const add = (geo: THREE.BufferGeometry, c: number, px: number, py: number, pz: number) => {
-      const m = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: c }));
+      const m = part(geo, c);
       m.position.set(px, py, pz);
-      m.castShadow = true;
       this.root.add(m);
       return m;
     };
-    add(new THREE.BoxGeometry(1.8, 0.6, 4.4), color, 0, 0.75, 0);
-    add(new THREE.BoxGeometry(1.65, 0.6, 2.2), 0x22323a, 0, 1.33, -0.25);
-    add(new THREE.BoxGeometry(1.7, 0.08, 1.8), color, 0, 1.67, -0.3);
-    const wheel = new THREE.CylinderGeometry(0.38, 0.38, 0.3, 14).rotateZ(Math.PI / 2);
-    for (const sx of [-0.9, 0.9]) for (const sz of [-1.4, 1.4]) this.wheels.push(add(wheel, 0x1c1b19, sx, 0.38, sz));
+    add(BODY, color, 0, 0.75, 0);
+    add(CABIN, 0x22323a, 0, 1.33, -0.25);
+    add(ROOF, color, 0, 1.67, -0.3);
+    for (const sx of [-0.9, 0.9]) for (const sz of [-1.4, 1.4]) this.wheels.push(add(WHEEL, 0x1c1b19, sx, 0.38, sz));
     this.place();
   }
 
