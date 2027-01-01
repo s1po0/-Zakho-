@@ -60,9 +60,13 @@ try {
   await p.keyboard.down("KeyW");
   await p.waitForTimeout(1100);
   await p.keyboard.up("KeyW");
-  await p.keyboard.press("KeyC");
   await p.waitForTimeout(1600);
   await p.screenshot({ path: "shots/game-close.png" });
+  // elevated overview (C toggles between GTA cam and overview)
+  await p.keyboard.press("KeyC");
+  await p.waitForTimeout(1600);
+  await p.screenshot({ path: "shots/game-overview.png" });
+  await p.keyboard.press("KeyC");
   // orbit the drag-look camera around to see the character from the front
   await p.mouse.move(640, 360);
   await p.mouse.down();
