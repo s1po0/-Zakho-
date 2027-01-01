@@ -45,8 +45,9 @@ try {
   await p.waitForTimeout(2500);
   // hide the atlas overlay so the WebGL game layer is the only thing on screen
   await p.evaluate(() => {
-    document.querySelectorAll<HTMLElement>(".app > *").forEach((el) => {
-      if (!el.className || String(el.className).indexOf("z-0") === -1) el.style.display = "none";
+    document.querySelectorAll(".app > *").forEach((el) => {
+      const cls = String(el.className || "");
+      if (cls.indexOf("z-0") === -1) el.style.display = "none";
     });
   });
   await p.screenshot({ path: "shots/game.png" });
