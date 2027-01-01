@@ -35,6 +35,9 @@ export const BRIDGE_VIEW = {
   lookZ: bridge.z,
 };
 
+/** The riverside around the bridge stays open. */
+export const nearBridge = (x: number, z: number) => Math.hypot(x - bridge.x, z - bridge.z) < 80;
+
 export function buildBridge() {
   const shape = new THREE.Shape();
   shape.moveTo(-LEN / 2, -3);

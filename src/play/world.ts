@@ -2,7 +2,7 @@
 import * as THREE from "three";
 import { M2U, H_BASE, elevationAtM, riverDistM, getBuildings, getRoads, getRivers } from "../scene/core";
 
-import { bridgeY, buildBridge, makeShop, BAZAAR } from "./landmarks";
+import { nearBridge, bridgeY, buildBridge, makeShop, BAZAAR } from "./landmarks";
 
 export const CHUNK = 250;
 const RIVER_W = 16; // half width, metres
@@ -89,7 +89,7 @@ function index() {
   for (let i = 0; i < B.n; i++) {
     const x = B.x[i], z = -B.y[i];
     const hw = B.w[i] / M2U / 2, hd = B.d[i] / M2U / 2;
-    if (riverDistM(x, -z) < RIVER_W + Math.min(hw, hd) || bridgeY(x, z) !== null) continue;
+    if (riverDistM(x, -z) < RIVER_W + Math.min(hw, hd) || nearBridge(x, z)) continue;
     cell(ci(x), ci(z)).boxes.push({ x, z, hw, hd, rot: B.rot[i], y: deckY(x, z), h: Math.max(3, B.h[i]), v: B.variant[i] });
   }
   const lines = (pts: Float32Array, w: number, into: "segs" | "water") => {
@@ -213,6 +213,19 @@ function shops(data: Cell | undefined) {
   return out;
 }
 
+function glowTexture() {
+  const c = document.createElement("canvas");
+  c.width = c.height = 64;
+  const g = c.getContext("2d")!;
+  g.fillStyle = "#000";
+  g.fillRect(0, 0, 64, 64);
+  g.fillStyle = "#c8a060";
+  g.fillRect(21, 17, 22, 28);
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  return t;
+}
+
 class Soup {
   pos: number[] = []; col: number[] = []; uv: number[] = [];
   quad(p: number[][], c: THREE.Color, u = 0, v = 0) {
@@ -239,7 +252,7 @@ class Soup {
 export class World {
   group = new THREE.Group();
   private loaded = new Map<string, THREE.Group>();
-  private wallMat = new THREE.MeshLambertMaterial({ vertexColors: true, map: windowTexture(), side: THREE.DoubleSide });
+  private wallMat = new THREE.MeshLambertMaterial({ vertexColors: true, map: windowTexture(), emissiveMap: glowTexture(), emissive: "#ffb45e", emissiveIntensity: 0, side: THREE.DoubleSide });
   private groundMat = new THREE.MeshLambertMaterial({ vertexColors: true, map: grainTexture(), side: THREE.DoubleSide });
   private flatMat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
   constructor(private radius: number) {
@@ -287,6 +300,11 @@ export class World {
     w.castShadow = true;
     g.add(w);
     return g;
+  }
+
+  /** Warm windows after dark. */
+  night(k: number) {
+    this.wallMat.emissiveIntensity = k;
   }
 
   /** Load at most `budget` missing chunks (nearest first) and drop far ones. */

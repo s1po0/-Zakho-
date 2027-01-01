@@ -4,6 +4,7 @@ import { Car } from "./car";
 import { makePerson } from "./people";
 import { Life } from "./life";
 import { Delivery } from "./mission";
+import { Sound } from "./sound";
 import { BAZAAR, BRIDGE_VIEW } from "./landmarks";
 import { World, groundAt, nearestRoad, collide, inWater, insideBuilding } from "./world";
 
@@ -23,6 +24,11 @@ export class Game {
   cars: Car[] = [];
   life: Life;
   job: Delivery;
+  sound = new Sound();
+  paused = true;
+  /** 0..24, one game day lasts 8 minutes. */
+  hour = 10;
+  private hemi = new THREE.HemisphereLight(0xdce9f0, 0x7a6a50, 1.5);
   driving: Car | null = null;
   private player = makePerson(0x2f7d7a);
   private sun = new THREE.DirectionalLight(0xfff0d8, 2.2);
@@ -46,7 +52,8 @@ export class Game {
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(2048, 2048);
     Object.assign(this.sun.shadow.camera, { left: -80, right: 80, top: 80, bottom: -80, near: 1, far: 400 });
-    this.scene.add(new THREE.HemisphereLight(0xdce9f0, 0x7a6a50, 1.5), this.sun, this.sun.target);
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.scene.add(this.hemi, this.sun, this.sun.target);
 
     this.world = new World(radius);
     const sx = META.delal.x, sz = -META.delal.y + 80;
@@ -113,7 +120,7 @@ export class Game {
     this.pitch = Math.max(0.05, Math.min(1.1, this.pitch + dy * 0.004));
   }
   jump() {
-    if (this.vy === 0) this.vy = 4.5;
+    if (this.vy === 0) { this.vy = 4.5; this.sound.beep(220, 420, 0.12); }
   }
 
   private frame = (now: number) => {
@@ -122,7 +129,22 @@ export class Game {
     this.fps += (1 / Math.max(dt, 0.001) - this.fps) * 0.05;
     const { x: ix, y: iy, run } = this.input;
     const len = Math.min(1, Math.hypot(ix, iy));
+    if (this.paused) {
+      this.sound.drive(null);
+      this.updateCamera(5.5, 1.6);
+      this.renderer.render(this.scene, this.camera);
+      this.onFrame();
+      this.raf = requestAnimationFrame(this.frame);
+      return;
+    }
     const car = this.driving;
+    this.sound.drive(car ? car.speed : null);
+    // wider view with speed
+    const fov = 60 + Math.min(18, Math.abs(car?.speed ?? 0) * 0.6);
+    if (Math.abs(fov - this.camera.fov) > 0.1) {
+      this.camera.fov += (fov - this.camera.fov) * Math.min(1, dt * 4);
+      this.camera.updateProjectionMatrix();
+    }
     if (car) {
       car.drive(dt, iy, ix);
       this.pos = { x: car.x, z: car.z };
@@ -145,18 +167,32 @@ export class Game {
     this.vy -= 12 * dt;
     this.y += this.vy * dt;
     if (this.y <= ground) { this.y = ground; this.vy = 0; }
+    const paid = this.job.money;
     this.job.update(dt, this.pos.x, this.pos.z);
+    if (this.job.money > paid) this.sound.beep(660, 1320, 0.35);
+    this.sky(dt);
     this.life.update(dt, this.pos.x, this.pos.z, car);
     this.player.root.position.set(this.pos.x, this.y, this.pos.z);
     this.player.root.rotation.y = this.heading;
     this.updateCamera(car ? 9 : 5.5, car ? 2.4 : 1.6);
     this.world.update(this.pos.x, this.pos.z);
-    this.sun.position.set(this.pos.x - 80, this.y + 140, this.pos.z + 60);
+    const a = ((this.hour - 6) / 24) * Math.PI * 2;
+    this.sun.position.set(this.pos.x - Math.cos(a) * 140, this.y + Math.max(20, Math.sin(a) * 160), this.pos.z + 60);
     this.sun.target.position.set(this.pos.x, this.y, this.pos.z);
     this.renderer.render(this.scene, this.camera);
     this.onFrame();
     this.raf = requestAnimationFrame(this.frame);
   };
+
+  private sky(dt: number) {
+    this.hour = (this.hour + (dt * 24) / 480) % 24;
+    const day = Math.max(0, Math.min(1, Math.sin(((this.hour - 6) / 24) * Math.PI * 2) * 2.5 + 0.35));
+    const bg = (this.scene.background as THREE.Color).set("#101a30").lerp(new THREE.Color("#a9cbe0"), day);
+    this.scene.fog!.color.copy(bg);
+    this.sun.intensity = 0.1 + 2.1 * day;
+    this.hemi.intensity = 0.45 + 1.05 * day;
+    this.world.night(1 - day);
+  }
 
   /** Third-person camera that pulls in before it enters a building. */
   private updateCamera(dist: number, height: number) {
@@ -175,6 +211,7 @@ export class Game {
 
   dispose() {
     cancelAnimationFrame(this.raf);
+    this.sound.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();
   }

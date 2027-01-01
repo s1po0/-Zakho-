@@ -9,6 +9,9 @@ p.on("console", (m) => m.type() === "error" && errors.push(m.text()));
 await p.goto(`file://${process.cwd()}/dist/index.html#play`);
 await p.waitForFunction(() => window.__game, null, { timeout: 90000 });
 await p.waitForTimeout(8000);
+await p.screenshot({ path: "shots/0-start.png" });
+await p.getByText("دەست پێ بکە").click();
+await p.waitForTimeout(2000);
 await p.screenshot({ path: "shots/1-walk.png" });
 const before = await p.evaluate(() => ({ ...window.__game.pos }));
 await p.keyboard.down("KeyW");
@@ -37,6 +40,7 @@ const view = async (name, fn) => {
 };
 await view("4-delal", () => { const g = window.__game; g.toggleCar(); g.driving = null; g.goTo("delal"); });
 await view("5-bazaar", () => window.__game.goTo("bazaar"));
+await view("6-night", () => { window.__game.hour = 21; });
 console.log(`::notice title=job::money=${money}`);
 const moved = Math.hypot(s.pos.x - before.x, s.pos.z - before.z);
 console.log(`::notice title=smoke::moved=${moved.toFixed(1)}m cars=${s.cars} people=${await p.evaluate(() => window.__game.life.walkers.length)} driving=${s.driving} calls=${s.calls} tris=${s.tris}`);

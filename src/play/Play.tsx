@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Game } from "./game";
 import { drawMinimap } from "./minimap";
 
@@ -8,6 +8,13 @@ export default function Play() {
   const host = useRef<HTMLDivElement>(null);
   const info = useRef<HTMLDivElement>(null);
   const game = useRef<Game | null>(null);
+  const [paused, setPaused] = useState(true);
+  useEffect(() => { if (game.current) game.current.paused = paused; }, [paused]);
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => { if (e.code === "Escape" || e.code === "KeyP") setPaused((v) => !v); };
+    addEventListener("keydown", key);
+    return () => removeEventListener("keydown", key);
+  }, []);
   const map = useRef<HTMLCanvasElement>(null);
   const jobLine = useRef<HTMLDivElement>(null);
 
@@ -79,6 +86,7 @@ export default function Play() {
     };
   }, []);
 
+  const play = () => { game.current?.sound.wake(); setPaused(false); };
   const exit = () => { location.hash = ""; location.reload(); };
   return (
     <div style={{ position: "fixed", inset: 0 }}>
@@ -90,6 +98,17 @@ export default function Play() {
         <button style={{ ...btn, position: "static", width: 80, height: 34 }} onClick={() => game.current?.goTo("delal")}>دەلال</button>
         <button style={{ ...btn, position: "static", width: 80, height: 34 }} onClick={() => game.current?.goTo("bazaar")}>بازاڕ</button>
       </div>
+      {paused && (
+        <div dir="rtl" style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", background: "#0008", zIndex: 2 }}>
+          <div style={{ background: "#14211d", color: "#fff", borderRadius: 16, padding: "24px 32px", textAlign: "center", maxWidth: "min(420px, 86vw)", lineHeight: 1.9 }}>
+            <h1 style={{ margin: 0, fontSize: 28 }}>زاخۆ</h1>
+            <p>بە شاردا بگەڕێ، ئۆتۆمبێل لێبخوڕە و کاڵاکان بگەیەنە ستوونی سەوز.</p>
+            <p style={{ fontSize: 13, opacity: 0.8 }}>WASD جووڵە · Shift ڕاکردن · Space باز · F سواربوون · P وەستان</p>
+            <button style={{ ...btn, position: "static", width: 160, height: 44, background: "#2f7d5a" }} onClick={play}>دەست پێ بکە</button>
+            <div><button style={{ background: "none", border: 0, color: "#aaa", marginTop: 10 }} onClick={exit}>گەڕانەوە بۆ نەخشە</button></div>
+          </div>
+        </div>
+      )}
       <button style={{ ...btn, top: 56, right: 8, width: 44, height: 44 }} onClick={exit}>✕</button>
       <button style={{ ...btn, bottom: 24, right: 24 }} onPointerDown={() => game.current?.jump()}>باز</button>
       <button style={{ ...btn, bottom: 100, right: 24 }} onPointerDown={() => game.current?.toggleCar()}>سوار</button>
