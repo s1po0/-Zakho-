@@ -11,6 +11,7 @@ import { buildTerrain } from "./terrain";
 import { buildCity, type CityParts } from "./city";
 import { buildLandmarks } from "./landmarks";
 import { batchStatics, type BatchStats } from "./batch";
+import { createZakhoEnvironment, tuneEnvMapIntensity, type EnvironmentSet } from "./ibl";
 import { makeCloudShadowTexture } from "./textures";
 import { GameMode, type GameHudState, type GameAction } from "../game/GameMode";
 
@@ -151,6 +152,7 @@ export class ZakhoScene {
   private delalAz = 0.6;
   private game: GameMode | null = null;
   private landmarkBatch: BatchStats = { meshesBefore: 0, meshesAfter: 0, batches: 0 };
+  private env: EnvironmentSet;
 
   constructor(container: HTMLElement, opts: SceneOptions = {}) {
     this.container = container;
@@ -288,6 +290,13 @@ export class ZakhoScene {
     this.ring.renderOrder = 3;
     this.scene.add(this.ring);
 
+    // image-based lighting: prefilter the day and dusk sky into PMREM env maps
+    this.env = createZakhoEnvironment(renderer);
+    this.scene.environment = this.env.day;
+    this.scene.environmentIntensity = 0.72;
+    tuneEnvMapIntensity(this.scene);
+    this.city.materials.water.envMapIntensity = 1.45;
+
     // river label anchor (near the middle of the town, just upstream of Pira Delal)
     this.setRiverAnchor();
     // view Pira Delal from along the river so its long arched face is seen
@@ -384,6 +393,7 @@ export class ZakhoScene {
       canvas: this.renderer.domElement,
       onHud,
     });
+    tuneEnvMapIntensity(this.scene);
     // test / debug bridge (also handy for console exploration)
     (window as unknown as { __zakhoGame?: GameMode }).__zakhoGame = this.game;
   }
@@ -587,6 +597,10 @@ export class ZakhoScene {
     this.fill.intensity = lerp(DAY.fill, DUSK.fill, t);
 
     this.renderer.toneMappingExposure = lerp(DAY.exposure, DUSK.exposure, t);
+    // IBL crossfade: pick the matching prefiltered sky, with a gentle dip at the swap
+    this.scene.environment = t > 0.5 ? this.env.dusk : this.env.day;
+    const swapDip = 1 - 0.16 * Math.exp(-Math.pow((t - 0.5) * 9, 2));
+    this.scene.environmentIntensity = lerp(0.72, 0.58, t) * swapDip;
 
     const m = this.city.materials;
     m.buildings.emissiveIntensity = lerp(DAY.buildingGlow, DUSK.buildingGlow, t);
@@ -772,6 +786,7 @@ export class ZakhoScene {
         mm.dispose();
       }
     });
+    this.env?.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentElement === this.container) {
       this.container.removeChild(this.renderer.domElement);
