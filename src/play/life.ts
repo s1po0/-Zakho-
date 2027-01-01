@@ -18,10 +18,10 @@ function advance(a: Agent, dist: number) {
   for (let guard = 0; guard < 4 && (a.t > 1 || a.t < 0); guard++) {
     const s = a.seg;
     const ex = a.dir > 0 ? s.bx : s.ax, ez = a.dir > 0 ? s.bz : s.az;
-    const next = roadsAround(ex, ez).flatMap((n) => {
+    const next = roadsAround(ex, ez).flatMap((n): { seg: Seg; dir: 1 | -1 }[] => {
       if (Math.hypot(n.ax - s.ax, n.az - s.az) < 0.1 && Math.hypot(n.bx - s.bx, n.bz - s.bz) < 0.1) return [];
-      if (Math.hypot(n.ax - ex, n.az - ez) < 1.5) return [{ seg: n, dir: 1 as const }];
-      if (Math.hypot(n.bx - ex, n.bz - ez) < 1.5) return [{ seg: n, dir: -1 as const }];
+      if (Math.hypot(n.ax - ex, n.az - ez) < 1.5) return [{ seg: n, dir: 1 }];
+      if (Math.hypot(n.bx - ex, n.bz - ez) < 1.5) return [{ seg: n, dir: -1 }];
       return [];
     });
     if (next.length) {
