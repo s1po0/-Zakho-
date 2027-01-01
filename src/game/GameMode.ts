@@ -1533,20 +1533,21 @@ export class GameMode {
       ly = gy + 0.03;
     }
     // boom occlusion: if a wall stands between the actor and the camera,
-    // pull the boom in so the view never ends up inside a building
-    const boomSteps = 12;
+    // pull the boom in so the view never ends up inside a building.
+    // Sample from the ACTOR (not the look target, which may sit past a wall).
+    const boomSteps = 10;
     let boomT = 1;
-    for (let s = 2; s <= boomSteps; s++) {
+    for (let s = 3; s <= boomSteps; s++) {
       const f = s / boomSteps;
-      if (pointInBuilding(lx + (tx - lx) * f, lz + (tz - lz) * f)) {
-        boomT = Math.max(0.1, (s - 1) / boomSteps);
+      if (pointInBuilding(ax + (tx - ax) * f, az + (tz - az) * f, 0.004)) {
+        boomT = Math.max(0.35, (s - 1) / boomSteps);
         break;
       }
     }
     if (boomT < 1) {
-      tx = lx + (tx - lx) * boomT;
+      tx = ax + (tx - ax) * boomT;
+      tz = az + (tz - az) * boomT;
       ty = ly + (ty - ly) * boomT;
-      tz = lz + (tz - lz) * boomT;
     }
     ty = Math.max(ty, surfaceY(tx, tz) + 0.012);
     if (this.heroMarker) {
