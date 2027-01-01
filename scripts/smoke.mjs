@@ -1,0 +1,25 @@
+import { chromium } from "playwright";
+const b = await chromium.launch({ args: ["--use-gl=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] });
+const p = await b.newPage({ viewport: { width: 800, height: 480 } });
+const errors = [];
+p.on("pageerror", (e) => errors.push(e.message));
+p.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+await p.goto(`file://${process.cwd()}/dist/index.html#play`);
+await p.waitForFunction(() => window.__game, null, { timeout: 90000 });
+await p.waitForTimeout(5000);
+const before = await p.evaluate(() => ({ ...window.__game.pos }));
+await p.keyboard.down("KeyW");
+await p.waitForTimeout(6000);
+await p.keyboard.up("KeyW");
+const s = await p.evaluate(() => {
+  const g = window.__game;
+  const pos = { ...g.pos };
+  g.pos = { x: g.cars[0].x, z: g.cars[0].z };
+  g.toggleCar();
+  return { pos, cars: g.cars.length, driving: !!g.driving, calls: g.renderer.info.render.calls, tris: g.renderer.info.render.triangles };
+});
+const moved = Math.hypot(s.pos.x - before.x, s.pos.z - before.z);
+console.log(`::notice title=smoke::moved=${moved.toFixed(1)}m cars=${s.cars} driving=${s.driving} calls=${s.calls} tris=${s.tris}`);
+for (const e of errors.slice(0, 5)) console.log(`::error::${e}`);
+await b.close();
+if (errors.length || moved < 0.5 || !s.driving) process.exit(1);

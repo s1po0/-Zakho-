@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { META } from "../data/zakho";
+import { Car } from "./car";
 import { World, groundAt, nearestRoad, collide, inWater, insideBuilding } from "./world";
 
 export interface Input { x: number; y: number; run: boolean }
@@ -40,6 +41,8 @@ export class Game {
   yaw = 0;
   pitch = 0.28;
   fps = 60;
+  cars: Car[] = [];
+  driving: Car | null = null;
   private player = makePerson(0x2f7d7a);
   private sun = new THREE.DirectionalLight(0xfff0d8, 2.2);
   private phase = 0;
@@ -72,7 +75,33 @@ export class Game {
     this.world.update(this.pos.x, this.pos.z, 9);
     this.y = groundAt(this.pos.x, this.pos.z);
     this.scene.add(this.world.group, this.player.root);
+    const colors = [0xe8b53a, 0x9c3f30, 0x3f6f8f, 0xe8e4da, 0x2f2f33, 0x7a8f5a];
+    colors.forEach((c, i) => {
+      const r = nearestRoad(this.pos.x + Math.sin(this.heading) * (10 + i * 14), this.pos.z + Math.cos(this.heading) * (10 + i * 14));
+      if (!r) return;
+      const car = new Car(r.x, r.z, r.ang, c);
+      this.cars.push(car);
+      this.scene.add(car.root);
+    });
     this.raf = requestAnimationFrame(this.frame);
+  }
+
+  /** The car close enough to enter, if any. */
+  nearCar() {
+    return this.cars.find((c) => Math.hypot(c.x - this.pos.x, c.z - this.pos.z) < 3.5) ?? null;
+  }
+  toggleCar() {
+    const c = this.driving;
+    if (c) {
+      if (Math.abs(c.speed) > 3) return;
+      const side = { x: c.x + Math.cos(c.heading) * 1.8, z: c.z - Math.sin(c.heading) * 1.8 };
+      collide(side, 0.35);
+      this.pos = side;
+      this.y = groundAt(side.x, side.z);
+      c.speed = 0;
+      this.driving = null;
+    } else this.driving = this.nearCar();
+    this.player.root.visible = !this.driving;
   }
 
   resize() {
@@ -94,7 +123,15 @@ export class Game {
     this.fps += (1 / Math.max(dt, 0.001) - this.fps) * 0.05;
     const { x: ix, y: iy, run } = this.input;
     const len = Math.min(1, Math.hypot(ix, iy));
-    if (len > 0.05) {
+    const car = this.driving;
+    if (car) {
+      car.drive(dt, iy, ix);
+      this.pos = { x: car.x, z: car.z };
+      this.y = groundAt(car.x, car.z);
+      this.vy = 0;
+      // camera swings back behind the car once it is moving
+      if (Math.abs(car.speed) > 2) this.yaw += Math.atan2(Math.sin(car.heading - this.yaw), Math.cos(car.heading - this.yaw)) * Math.min(1, dt * 2.5);
+    } else if (len > 0.05) {
       // forward is (sin yaw, cos yaw); right is (-cos yaw, sin yaw)
       const target = this.yaw + Math.atan2(-ix, iy);
       this.heading += Math.atan2(Math.sin(target - this.heading), Math.cos(target - this.heading)) * Math.min(1, dt * 12);
@@ -111,7 +148,7 @@ export class Game {
     if (this.y <= ground) { this.y = ground; this.vy = 0; }
     this.player.root.position.set(this.pos.x, this.y, this.pos.z);
     this.player.root.rotation.y = this.heading;
-    this.updateCamera(5.5, 1.6);
+    this.updateCamera(car ? 9 : 5.5, car ? 2.4 : 1.6);
     this.world.update(this.pos.x, this.pos.z);
     this.sun.position.set(this.pos.x - 80, this.y + 140, this.pos.z + 60);
     this.sun.target.position.set(this.pos.x, this.y, this.pos.z);

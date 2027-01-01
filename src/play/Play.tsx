@@ -12,7 +12,9 @@ export default function Play() {
     const el = host.current!;
     let n = 0;
     const g: Game = new Game(el, () => {
-      if (++n % 15 === 0 && info.current) info.current.textContent = `FPS ${Math.round(g.fps)}`;
+      if (++n % 15 === 0 && info.current) info.current.textContent = g.driving
+        ? `${Math.round(Math.abs(g.driving.speed) * 3.6)} km/h · F: دابەزین · FPS ${Math.round(g.fps)}`
+        : `${g.nearCar() ? "F: سواربوون · " : ""}FPS ${Math.round(g.fps)}`;
     });
     game.current = g;
     (window as unknown as { __game?: Game }).__game = g;
@@ -24,7 +26,7 @@ export default function Play() {
       g.input.y = k("KeyW", "ArrowUp") - k("KeyS", "ArrowDown");
       g.input.run = !!k("ShiftLeft", "ShiftRight");
     };
-    const down = (e: KeyboardEvent) => { keys.add(e.code); sync(); if (e.code === "Space") g.jump(); };
+    const down = (e: KeyboardEvent) => { keys.add(e.code); sync(); if (e.code === "Space") g.jump(); if (e.code === "KeyF" && !e.repeat) g.toggleCar(); };
     const up = (e: KeyboardEvent) => { keys.delete(e.code); sync(); };
 
     // left half = joystick, right half = look (mouse drags always look)
@@ -76,6 +78,7 @@ export default function Play() {
       <div ref={info} style={{ position: "absolute", top: 8, left: 8, color: "#fff", font: "12px monospace", textShadow: "0 0 3px #000" }} />
       <button style={{ ...btn, top: 8, right: 8, width: 44, height: 44 }} onClick={exit}>✕</button>
       <button style={{ ...btn, bottom: 24, right: 24 }} onPointerDown={() => game.current?.jump()}>باز</button>
+      <button style={{ ...btn, bottom: 100, right: 24 }} onPointerDown={() => game.current?.toggleCar()}>سوار</button>
     </div>
   );
 }
