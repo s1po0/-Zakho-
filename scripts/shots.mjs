@@ -35,7 +35,7 @@ try {
   await p.screenshot({ path: "shots/atlas-delal.png" });
 
   note("game");
-  await p.getByLabel("Play Zakho Free Roam").click({ timeout: 15000 });
+  await p.evaluate(() => window.__zakho.startGame(() => {}));
   await p.waitForTimeout(3000);
   await p.screenshot({ path: "shots/game.png" });
   const gameStats = await p.evaluate(() => ({ ...window.__zakho.stats }));

@@ -12,6 +12,7 @@ import { buildCity, type CityParts } from "./city";
 import { buildLandmarks } from "./landmarks";
 import { batchStatics, type BatchStats } from "./batch";
 import { createZakhoEnvironment, tuneEnvMapIntensity, type EnvironmentSet } from "./ibl";
+import { WaterReflections } from "./reflections";
 import { makeCloudShadowTexture } from "./textures";
 import { GameMode, type GameHudState, type GameAction } from "../game/GameMode";
 
@@ -153,6 +154,7 @@ export class ZakhoScene {
   private game: GameMode | null = null;
   private landmarkBatch: BatchStats = { meshesBefore: 0, meshesAfter: 0, batches: 0 };
   private env: EnvironmentSet;
+  private reflections: WaterReflections;
 
   constructor(container: HTMLElement, opts: SceneOptions = {}) {
     this.container = container;
@@ -296,6 +298,13 @@ export class ZakhoScene {
     this.scene.environmentIntensity = 0.72;
     tuneEnvMapIntensity(this.scene);
     this.city.materials.water.envMapIntensity = 1.45;
+    const waterMesh = this.city.group.getObjectByName("khabur") as THREE.Mesh;
+    this.reflections = new WaterReflections(
+      this.scene,
+      waterMesh,
+      this.city.materials.water,
+      coarse ? 384 : 512
+    );
 
     // river label anchor (near the middle of the town, just upstream of Pira Delal)
     this.setRiverAnchor();
@@ -609,6 +618,7 @@ export class ZakhoScene {
     m.lampGlow.opacity = lerp(DAY.spriteGlow, DUSK.spriteGlow, t);
     m.water.color.lerpColors(DAY.waterColor, DUSK.waterColor, t);
     m.water.emissiveIntensity = lerp(DAY.waterEmissive, DUSK.waterEmissive, t);
+    this.reflections?.setMood(t);
     this.ringMat.opacity = lerp(0.9, 0.95, t);
   }
 
@@ -755,6 +765,7 @@ export class ZakhoScene {
     this.cloudTex.offset.y = (this.time * 0.0016) % 1;
 
     this.city.update(dt * flow, this.time);
+    this.reflections?.setTime(this.time);
     this.updateRing(this.time);
     this.camera.updateMatrixWorld();
     this.renderer.render(this.scene, this.camera);
@@ -786,6 +797,7 @@ export class ZakhoScene {
         mm.dispose();
       }
     });
+    this.reflections?.dispose();
     this.env?.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentElement === this.container) {
