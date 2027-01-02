@@ -71,7 +71,7 @@ export class Life {
     if (this.walkers.length < this.people) {
       const a = spawn(px, pz, 8);
       if (a) {
-        const rig = makePerson(pick(SHIRTS));
+        const rig = makePerson(pick(SHIRTS), undefined, false);
         this.actors.add(rig.root);
         this.walkers.push({ ...a, rig, speed: 1 + Math.random() * 0.8, phase: Math.random() * 6, flee: 0, x: 0, z: 0 });
       }

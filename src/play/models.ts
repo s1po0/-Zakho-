@@ -6,6 +6,11 @@ import { MODEL_B64 } from "../game/modelsData";
 
 const loaded = new Map<string, GLTF>();
 
+/** Animation clips can be shared by bodies with the same MakeHuman skeleton. */
+export function animationClips(name: string) {
+  return loaded.get(name)!.animations;
+}
+
 export async function loadModels() {
   const loader = new GLTFLoader();
   await Promise.all(

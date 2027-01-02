@@ -1,11 +1,13 @@
 import * as THREE from "three";
-import { model } from "./models";
+import { animationClips, model } from "./models";
 
 const LOOKS = ["kurdish-man", "kurdish-woman", "kurdish-boy"];
 
 /** An animated person; `walk` poses it from the stride phase, so it needs no clock of its own. */
-export function makePerson(seed: number, look = LOOKS[seed % LOOKS.length]) {
-  const { root, animations } = model(look, look === "kurdish-boy" ? 1.45 : 1.75);
+export function makePerson(seed: number, look = LOOKS[seed % LOOKS.length], detailed = true) {
+  const asset = detailed ? look : `${look}-lo`;
+  const { root } = model(asset, look === "kurdish-boy" ? 1.45 : 1.75);
+  const animations = animationClips("kurdish-motions");
   root.userData.skinned = true; // skinned meshes cannot be instanced
   root.userData.clipNames = animations.map((a) => a.name);
   root.traverse((o) => { o.castShadow = true; o.frustumCulled = false; });
