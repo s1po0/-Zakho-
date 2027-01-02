@@ -24,8 +24,24 @@ const s = await p.evaluate(() => {
   const pos = { ...g.pos };
   g.pos = { x: g.cars[0].x, z: g.cars[0].z };
   g.toggleCar();
-  return { pos, cars: g.cars.length, driving: !!g.driving, calls: g.renderer.info.render.calls, tris: g.renderer.info.render.triangles };
+  let wheels = 0;
+  g.driving?.root.traverse((o) => { if (/wheel/i.test(o.name)) wheels++; });
+  return { pos, cars: g.cars.length, driving: !!g.driving, wheels, calls: g.renderer.info.render.calls, tris: g.renderer.info.render.triangles };
 });
+const wheelBefore = await p.evaluate(() => {
+  const angles = [];
+  window.__game.driving?.root.traverse((o) => { if (/^wheel_/.test(o.name)) angles.push(o.rotation.x); });
+  return angles;
+});
+await p.keyboard.down("KeyW");
+await p.waitForTimeout(1800);
+await p.keyboard.up("KeyW");
+const wheelSpin = await p.evaluate((before) => {
+  const angles = [];
+  window.__game.driving?.root.traverse((o) => { if (/^wheel_/.test(o.name)) angles.push(o.rotation.x); });
+  return angles.some((angle, i) => Math.abs(angle - (before[i] ?? angle)) > 0.01);
+}, wheelBefore);
+if (!wheelSpin) errors.push("wheels did not spin");
 await p.waitForTimeout(4000);
 await p.screenshot({ path: "shots/2-drive.png" });
 // teleport onto the target: the delivery must pay out
@@ -45,7 +61,7 @@ await view("5-bazaar", () => window.__game.goTo("bazaar"));
 await view("6-night", () => { window.__game.hour = 21; });
 console.log(`::notice title=job::money=${money}`);
 const moved = Math.hypot(s.pos.x - before.x, s.pos.z - before.z);
-console.log(`::notice title=smoke::moved=${moved.toFixed(1)}m cars=${s.cars} people=${await p.evaluate(() => window.__game.life.walkers.length)} driving=${s.driving} calls=${s.calls} tris=${s.tris}`);
+console.log(`::notice title=smoke::moved=${moved.toFixed(1)}m cars=${s.cars} people=${await p.evaluate(() => window.__game.life.walkers.length)} driving=${s.driving} wheels=${s.wheels} calls=${s.calls} tris=${s.tris}`);
 for (const e of errors.slice(0, 5)) console.log(`::error::${e}`);
 await b.close();
-if (errors.length || moved < 0.5 || !s.driving) process.exit(1);
+if (errors.length || moved < 0.5 || !s.driving || s.wheels < 4) process.exit(1);
