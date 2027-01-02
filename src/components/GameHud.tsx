@@ -117,6 +117,46 @@ export default function GameHud({
   onMove: (x: number, y: number) => void;
 }) {
   const stars = hud?.stars ?? 0;
+  const [started, setStarted] = useState(false);
+  if (!started) {
+    return (
+      <div className="absolute inset-0 z-50 flex items-center justify-center bg-[#081310]/92 backdrop-blur-sm" dir="rtl">
+        <div className="mx-4 w-full max-w-[440px] rounded-3xl border border-[#f0d19a]/25 bg-[#0d1915]/95 p-7 text-center shadow-2xl">
+          <p className="text-[10px] uppercase tracking-[0.4em] text-[#e3c189]/80">Zakho Free Roam</p>
+          <h1 className="mt-2 font-display text-[42px] leading-none text-[#f7f0e3]">زاخۆ <span className="text-[#f0d19a]">ڕاستەوخۆ</span></h1>
+          <p className="mt-3 text-[13px] leading-relaxed text-[#f3ecdf]/75">
+            شارەکە بەدەستەوە بگەڕێ، ئۆتۆمبێل لێبخوڕە، لەگەڵ خەڵک قسە بکە و شوێنە گرنگەکان بدۆزەوە.
+          </p>
+          <div className="mt-5 grid grid-cols-2 gap-2 text-[11.5px] text-[#f3ecdf]/85">
+            {[
+              ["WASD", "جووڵە / لێخوڕین"],
+              ["Space", "برێک"],
+              ["E", "قسە / بازاڕ"],
+              ["F", "ئۆتۆمبێل"],
+              ["H", "هۆڕن"],
+              ["C / T", "کامێرا / ڕادیۆ"],
+            ].map(([k, v]) => (
+              <div key={k} className="flex items-center justify-between rounded-xl border border-[#f0e4cf]/12 bg-[#081310]/60 px-3 py-2">
+                <kbd className="rounded-md bg-[#e3c189]/90 px-2 py-0.5 font-mono text-[10px] font-bold text-[#1a241f]">{k}</kbd>
+                <span>{v}</span>
+              </div>
+            ))}
+          </div>
+          <p className="mt-3 text-[10.5px] text-[#f3ecdf]/50">لە مۆبایل: جۆیستیک + دوگمەکان · ڕاکێشان بۆ سەیرکردن</p>
+          <button
+            type="button"
+            onClick={() => setStarted(true)}
+            className="mt-6 w-full rounded-full bg-gradient-to-br from-[#e7c78f] to-[#c99e5e] px-8 py-3.5 text-[15px] font-bold text-[#1a241f] shadow-lg transition-transform active:scale-95"
+          >
+            ▶ دەست پێ بکە
+          </button>
+          <button type="button" onClick={onExit} className="mt-3 text-[11px] text-[#f3ecdf]/50 underline-offset-2 hover:underline">
+            گەڕانەوە بۆ نەخشەکە
+          </button>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="pointer-events-none absolute inset-0 z-40 select-none" dir="ltr">
       {/* top-left: exit */}

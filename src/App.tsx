@@ -201,7 +201,7 @@ export default function App() {
       )}
 
       <Dock
-        onPlay={() => { location.hash = "play"; location.reload(); }}
+        onPlay={() => setMode("game")}
         autoRotate={autoRotate}
         onToggleOrbit={() => setAutoRotate((v) => !v)}
         dusk={dusk}

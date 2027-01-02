@@ -41,6 +41,7 @@ try {
 
   note("game");
   await p.evaluate(() => window.__zakho.startGame(() => {}));
+  await p.getByText("دەست پێ بکە").click();
   await p.waitForFunction(() => window.__zakhoGame?.modelsReady, null, { timeout: 40000 });
   await p.waitForTimeout(2500);
   // hide the atlas overlay so the WebGL game layer is the only thing on screen
