@@ -5,14 +5,13 @@ import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js
 import { M2U, H_BASE, elevationAtM, riverDistM, getBuildings, getRoads, getRivers } from "../scene/core";
 import { MODEL_B64 } from "../game/modelsData";
 
-import { model } from "./models";
+import { model, rawModel } from "./models";
 import { SOIL, GRASS } from "./groundTextures";
 import { nearBridge, bridgeY, buildBridge, buildShops, BAZAAR, type Shop } from "./landmarks";
 
 export const CHUNK = 250;
 const RIVER_W = 16; // half width, metres
 const ROAD_W = [14, 12, 10, 8, 6.5, 5, 3]; // by road class
-const WALLS = ["#e6d8bc", "#d9c3a0", "#cfd0c8", "#e3c9b0", "#c9b18d", "#eee6d6", "#bfa98c"];
 
 interface Box { x: number; z: number; hw: number; hd: number; rot: number; y: number; h: number; v: number }
 export interface Seg { ax: number; az: number; bx: number; bz: number; w: number }
@@ -134,88 +133,6 @@ function index() {
 // ------------------------------------------------------------------ meshes
 // The playable world uses real metres. These tileable, neutral textures are
 // multiplied by the vertex colours so every chunk can share one material.
-function facadeTextures() {
-  const c = document.createElement("canvas");
-  c.width = c.height = 256;
-  const g = c.getContext("2d")!;
-  const e = document.createElement("canvas");
-  e.width = e.height = 256;
-  const em = e.getContext("2d")!;
-  let seed = 19;
-  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-
-  // Pale plaster/stone base; WALLS supplies the actual colour per building.
-  g.fillStyle = "#f4f1e9";
-  g.fillRect(0, 0, 256, 256);
-  for (let i = 0; i < 850; i++) {
-    const dark = rnd() > 0.48;
-    g.fillStyle = dark ? `rgba(65,52,35,${0.025 + rnd() * 0.055})` : `rgba(255,255,255,${0.04 + rnd() * 0.08})`;
-    g.fillRect(rnd() * 256, rnd() * 256, 1 + rnd() * 2, 1 + rnd() * 2);
-  }
-  // Fine masonry joints and a floor ledge make the repeated tile read as a facade.
-  g.strokeStyle = "rgba(72,58,42,0.14)";
-  g.lineWidth = 1;
-  for (let y = 32; y < 256; y += 64) {
-    g.beginPath(); g.moveTo(0, y); g.lineTo(256, y); g.stroke();
-    for (let x = 18 + (y % 128); x < 256; x += 74) {
-      g.beginPath(); g.moveTo(x, y); g.lineTo(x, y + 64); g.stroke();
-    }
-  }
-  g.fillStyle = "rgba(60,45,30,0.18)";
-  g.fillRect(0, 0, 256, 8);
-  g.fillStyle = "rgba(255,255,255,0.38)";
-  g.fillRect(0, 8, 256, 3);
-
-  // Recessed window, white frame, two panes and a stone sill.
-  g.fillStyle = "rgba(35,27,20,0.30)";
-  g.fillRect(56, 40, 144, 180);
-  g.fillStyle = "#e8e2d5";
-  g.fillRect(62, 46, 132, 168);
-  g.fillStyle = "#fffaf0";
-  g.fillRect(70, 54, 116, 152);
-  const glass = g.createLinearGradient(0, 60, 0, 200);
-  glass.addColorStop(0, "#314758");
-  glass.addColorStop(0.48, "#1d303f");
-  glass.addColorStop(1, "#263b49");
-  g.fillStyle = glass;
-  g.fillRect(76, 60, 104, 140);
-  g.fillStyle = "rgba(190,216,232,0.18)";
-  g.beginPath();
-  g.moveTo(80, 154); g.lineTo(142, 64); g.lineTo(164, 64); g.lineTo(96, 154);
-  g.closePath(); g.fill();
-  g.fillStyle = "#fffaf0";
-  g.fillRect(76, 126, 104, 5);
-  g.fillRect(126, 60, 5, 140);
-  g.fillStyle = "rgba(255,255,255,0.48)";
-  g.fillRect(58, 214, 140, 9);
-  g.fillStyle = "rgba(50,38,25,0.20)";
-  g.fillRect(58, 223, 140, 4);
-
-  // Only the glass emits at night; frames and walls remain dark.
-  em.fillStyle = "#000";
-  em.fillRect(0, 0, 256, 256);
-  const glow = em.createLinearGradient(0, 60, 0, 200);
-  glow.addColorStop(0, "#8a622c");
-  glow.addColorStop(0.5, "#ffe0a0");
-  glow.addColorStop(1, "#a87532");
-  em.fillStyle = glow;
-  em.fillRect(76, 60, 104, 140);
-  em.fillStyle = "#000";
-  em.fillRect(76, 126, 104, 5);
-  em.fillRect(126, 60, 5, 140);
-
-  const map = new THREE.CanvasTexture(c);
-  map.wrapS = map.wrapT = THREE.RepeatWrapping;
-  map.colorSpace = THREE.SRGBColorSpace;
-  map.anisotropy = 4;
-  const emissive = new THREE.CanvasTexture(e);
-  emissive.wrapS = emissive.wrapT = THREE.RepeatWrapping;
-  emissive.colorSpace = THREE.SRGBColorSpace;
-  emissive.anisotropy = 4;
-  return { map, emissive };
-}
-const FACADE = facadeTextures();
-
 function asphaltTexture() {
   const c = document.createElement("canvas");
   c.width = c.height = 256;
@@ -243,32 +160,6 @@ function asphaltTexture() {
   return t;
 }
 const ASPHALT = asphaltTexture();
-
-function roofTexture() {
-  const c = document.createElement("canvas");
-  c.width = c.height = 256;
-  const g = c.getContext("2d")!;
-  let seed = 313;
-  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  g.fillStyle = "#d8d8d0";
-  g.fillRect(0, 0, 256, 256);
-  for (let i = 0; i < 1500; i++) {
-    g.fillStyle = rnd() > 0.5 ? `rgba(45,43,37,${0.04 + rnd() * 0.13})` : `rgba(255,255,245,${0.04 + rnd() * 0.12})`;
-    g.fillRect(rnd() * 256, rnd() * 256, 1 + rnd() * 2, 1 + rnd() * 2);
-  }
-  for (let i = 0; i < 16; i++) {
-    const x = rnd() * 256, y = rnd() * 256, r = 10 + rnd() * 34;
-    const patch = g.createRadialGradient(x, y, 0, x, y, r);
-    patch.addColorStop(0, "rgba(55,52,44,0.12)"); patch.addColorStop(1, "rgba(55,52,44,0)");
-    g.fillStyle = patch; g.beginPath(); g.ellipse(x, y, r, r * 0.7, rnd() * Math.PI, 0, Math.PI * 2); g.fill();
-  }
-  const t = new THREE.CanvasTexture(c);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 4;
-  return t;
-}
-const ROOF = roofTexture();
 
 interface PalmPart { geometry: THREE.BufferGeometry; material: THREE.Material }
 interface PalmTemplate { parts: PalmPart[]; minY: number; height: number }
@@ -535,6 +426,99 @@ function instanceModel(name: string, size: number, spots: PlantSpot[], axis: "he
   return out;
 }
 
+interface HouseInfo { w: number; d: number; h: number }
+interface HouseSpot { x: number; y: number; z: number; rotation: number; sx: number; sy: number; sz: number }
+
+// Blender origin is the centre of the wall footprint at street level. The
+// buried foundation extends to y=-2; balconies and roof details may overhang.
+const HOUSE_INFO: Record<string, HouseInfo> = {
+  "house-zakho-01": { w: 8, d: 7, h: 3.8 },
+  "house-zakho-02": { w: 8, d: 7, h: 6.4 },
+  "house-zakho-03": { w: 9, d: 7.5, h: 9.2 },
+  "house-zakho-04": { w: 10, d: 8, h: 12 },
+  "house-zakho-lod": { w: 8, d: 7, h: 6.4 },
+};
+
+/** Bake a raw house GLB and instance each of its two materials. */
+function instanceHouse(name: string, spots: HouseSpot[], glassMaterials: Set<THREE.MeshStandardMaterial>) {
+  if (!spots.length) return [];
+  const root = rawModel(name);
+  root.updateMatrixWorld(true);
+  const buckets = new Map<string, { material: THREE.Material; geometries: THREE.BufferGeometry[] }>();
+  root.traverse((n) => {
+    const part = n as THREE.Mesh;
+    if (!part.isMesh) return;
+    let geometry = part.geometry.clone();
+    geometry.applyMatrix4(part.matrixWorld);
+    if (geometry.index) {
+      const flat = geometry.toNonIndexed();
+      geometry.dispose();
+      geometry = flat;
+    }
+    const source = Array.isArray(part.material) ? part.material[0] : part.material;
+    if (source instanceof THREE.MeshStandardMaterial && source.name === "WindowGlass" && !glassMaterials.has(source)) {
+      source.emissive = new THREE.Color("#ffb45e");
+      source.emissiveIntensity = 0;
+      glassMaterials.add(source);
+    }
+    const attributes = Object.keys(geometry.attributes).sort().join(",");
+    const id = `${source.uuid}:${attributes}`;
+    const bucket = buckets.get(id) ?? { material: source, geometries: [] };
+    bucket.geometries.push(geometry);
+    buckets.set(id, bucket);
+  });
+  const out: THREE.InstancedMesh[] = [];
+  const matrix = new THREE.Matrix4();
+  const position = new THREE.Vector3(), quaternion = new THREE.Quaternion(), scale = new THREE.Vector3();
+  const up = new THREE.Vector3(0, 1, 0);
+  for (const { material, geometries } of buckets.values()) {
+    const geometry = mergeGeometries(geometries, false);
+    geometries.forEach((g) => g.dispose());
+    if (!geometry) throw new Error(`Could not merge ${name} geometry`);
+    const m = new THREE.InstancedMesh(geometry, material, spots.length);
+    spots.forEach((s, i) => {
+      position.set(s.x, s.y, s.z);
+      quaternion.setFromAxisAngle(up, s.rotation);
+      scale.set(s.sx, s.sy, s.sz);
+      matrix.compose(position, quaternion, scale);
+      m.setMatrixAt(i, matrix);
+    });
+    m.castShadow = true;
+    m.receiveShadow = true;
+    m.computeBoundingSphere();
+    m.userData.own = true;
+    out.push(m);
+  }
+  return out;
+}
+
+/** Detailed Zakho houses on the real OSM footprints, with a distance LOD. */
+function houses(data: Cell | undefined, focusX: number, focusZ: number, glassMaterials: Set<THREE.MeshStandardMaterial>) {
+  const groups = new Map<string, HouseSpot[]>();
+  for (const b of data?.boxes ?? []) {
+    const width = Math.max(2, b.hw * 2), depth = Math.max(2, b.hd * 2), height = Math.max(3, b.h);
+    const detailed = height <= 4.8 ? "house-zakho-01" : height <= 7.8 ? "house-zakho-02" : height <= 10.5 ? "house-zakho-03" : "house-zakho-04";
+    const name = Math.hypot(b.x - focusX, b.z - focusZ) < 125 ? detailed : "house-zakho-lod";
+    const info = HOUSE_INFO[name];
+    // Large mapped buildings become a row of narrower houses, not giant doors.
+    const modules = Math.max(1, Math.round(width / 7));
+    const moduleWidth = width / modules;
+    const co = Math.cos(b.rot), si = Math.sin(b.rot);
+    for (let m = 0; m < modules; m++) {
+      const lx = -width / 2 + (m + 0.5) * moduleWidth;
+      const spot: HouseSpot = {
+        x: b.x + lx * co, y: b.y, z: b.z - lx * si,
+        rotation: b.rot + (b.v % 4 === 0 ? Math.PI : 0),
+        sx: moduleWidth / info.w, sy: height / info.h, sz: depth / info.d,
+      };
+      const list = groups.get(name) ?? [];
+      list.push(spot);
+      groups.set(name, list);
+    }
+  }
+  return [...groups.entries()].flatMap(([name, spots]) => instanceHouse(name, spots, glassMaterials));
+}
+
 function bushSpots(data: Cell | undefined): PlantSpot[] {
   return treeSpots(data).filter((_, i) => i % 4 === 1).flatMap((s, i) => {
     const x = s.x + 1.7, z = s.z - 1.1;
@@ -554,19 +538,6 @@ function plants(data: Cell | undefined, focusX: number, focusZ: number, wind: TH
     ...instanceModel("grass-lod", 0.45, far, "height", wind),
     ...instanceModel("bush", 1.25, bushSpots(data)),
   ];
-}
-
-const tankGeo = new THREE.CylinderGeometry(0.7, 0.7, 1.3, 8).translate(0, 0.65, 0);
-const tankMat = new THREE.MeshStandardMaterial({ color: "#d9dde0" });
-
-/** Water tanks on the flat roofs. */
-function tanks(data: Cell | undefined) {
-  const list = (data?.boxes ?? []).filter((b, i) => i % 3 === 0 && b.hw > 2 && b.hd > 2);
-  const m = new THREE.InstancedMesh(tankGeo, tankMat, list.length);
-  const o = new THREE.Matrix4();
-  list.forEach((b, i) => m.setMatrixAt(i, o.makeTranslation(b.x + (b.v % 3) - 1, b.y + b.h, b.z)));
-  m.computeBoundingSphere();
-  return m;
 }
 
 /** Shop fronts beside the bazaar streets; they are solid like other buildings. */
@@ -619,7 +590,7 @@ export class World {
   private focusX = 0;
   private focusZ = 0;
   private windMaterials: THREE.MeshStandardMaterial[] = [];
-  private wallMat = new THREE.MeshStandardMaterial({ vertexColors: true, map: FACADE.map, emissiveMap: FACADE.emissive, emissive: "#ffb45e", emissiveIntensity: 0, roughness: 0.88, metalness: 0, side: THREE.DoubleSide });
+  private houseGlassMaterials = new Set<THREE.MeshStandardMaterial>();
   private groundMat = new THREE.MeshStandardMaterial({
     vertexColors: true, map: SOIL.map, normalMap: SOIL.normalMap, normalScale: new THREE.Vector2(0.7, 0.7),
     aoMap: SOIL.arm, roughnessMap: SOIL.arm, metalnessMap: SOIL.arm, aoMapIntensity: 0.65,
@@ -631,7 +602,6 @@ export class World {
     roughness: 1, metalness: 0, side: THREE.DoubleSide,
   });
   private roadMat = new THREE.MeshStandardMaterial({ vertexColors: true, map: ASPHALT, bumpMap: ASPHALT, bumpScale: 0.06, roughness: 0.96, metalness: 0, side: THREE.DoubleSide });
-  private roofMat = new THREE.MeshStandardMaterial({ vertexColors: true, map: ROOF, roughness: 0.96, metalness: 0, side: THREE.DoubleSide });
   private flatMat = new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide });
   constructor(private radius: number, private waterMat: THREE.Material) {
     index();
@@ -681,7 +651,7 @@ export class World {
 
   private build(cx: number, cz: number) {
     const g = new THREE.Group();
-    const ground = new Soup(), grass = new Soup(), flat = new Soup(), roads = new Soup(), roofs = new Soup(), water = new Soup(), walls = new Soup(), c = new THREE.Color();
+    const ground = new Soup(), grass = new Soup(), flat = new Soup(), roads = new Soup(), water = new Soup(), c = new THREE.Color();
     const N = 25, st = CHUNK / N;
     for (let i = 0; i < N; i++)
       for (let j = 0; j < N; j++) {
@@ -701,32 +671,16 @@ export class World {
     };
     for (const s of data?.water ?? []) ribbon(s, (x, z) => deckY(x, z) - 1.6, "#2f7f8c", water);
     for (const s of data?.segs ?? []) ribbon(s, (x, z) => deckY(x, z) + 0.08 + s.w * 0.005, s.w >= 8 ? "#4a4a4d" : "#6a655f", roads);
-    for (const b of data?.boxes ?? []) {
-      const co = Math.cos(b.rot), si = Math.sin(b.rot);
-      const corner = (lx: number, lz: number, y: number) => [b.x + lx * co + lz * si, y, b.z - lx * si + lz * co];
-      const k = [[-b.hw, b.hd], [b.hw, b.hd], [b.hw, -b.hd], [-b.hw, -b.hd]];
-      const y0 = b.y - 2, top = b.y + b.h;
-      c.set(WALLS[b.v % WALLS.length]);
-      for (let i = 0; i < 4; i++) {
-        const [ax, az] = k[i], [bx, bz] = k[(i + 1) % 4];
-        const len = Math.hypot(bx - ax, bz - az);
-        walls.quad([corner(ax, az, y0), corner(bx, bz, y0), corner(bx, bz, top), corner(ax, az, top)], c, Math.max(1, Math.round(len / 3)), (top - y0) / 3);
-      }
-      roofs.quad(k.map(([x, z]) => corner(x, z, top)), c.multiplyScalar(0.72), 2, 2);
-    }
     // shops are created once per cell and reused when the chunk reloads
     if (data && !data.shopsBuilt) { data.shopsBuilt = true; shops(data); }
     if (data?.water.length) g.add(water.mesh(this.waterMat));
-    g.add(ground.mesh(this.groundMat), grass.mesh(this.grassMat), flat.mesh(this.flatMat), roads.mesh(this.roadMat), roofs.mesh(this.roofMat), ...trees(data, this.palm), ...plants(data, this.focusX, this.focusZ, this.windMaterials), ...props(data), tanks(data), ...buildShops(data?.shops ?? []));
-    const w = walls.mesh(this.wallMat);
-    w.castShadow = true;
-    g.add(w);
+    g.add(ground.mesh(this.groundMat), grass.mesh(this.grassMat), flat.mesh(this.flatMat), roads.mesh(this.roadMat), ...houses(data, this.focusX, this.focusZ, this.houseGlassMaterials), ...trees(data, this.palm), ...plants(data, this.focusX, this.focusZ, this.windMaterials), ...props(data), ...buildShops(data?.shops ?? []));
     return g;
   }
 
   /** Warm windows after dark. */
   night(k: number) {
-    this.wallMat.emissiveIntensity = k;
+    for (const material of this.houseGlassMaterials) material.emissiveIntensity = k * 0.8;
   }
 
   /** Load at most `budget` missing chunks (nearest first) and drop far ones. */

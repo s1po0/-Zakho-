@@ -16,6 +16,12 @@ export async function loadModels() {
   );
 }
 
+/** A raw Blender-origin copy, used by assets whose ground origin is intentional. */
+export function rawModel(name: string): THREE.Group {
+  const gltf = loaded.get(name)!;
+  return clone(gltf.scene) as THREE.Group;
+}
+
 /** A copy standing on y = 0, centred, with its height (or longest side) equal to `size` metres. */
 export function model(name: string, size: number, axis: "height" | "length" = "height") {
   const gltf = loaded.get(name)!;
