@@ -32,6 +32,36 @@ def import_body(kind):
     return arm
 
 
+def style_material(ob, kind, cache):
+    base = ob.name[:-3] if ob.name.endswith("_lo") else ob.name
+    colours = {
+        "body": (0.62, 0.42, 0.30), "eyes": (0.90, 0.88, 0.85),
+        "teeth": (0.85, 0.82, 0.74), "lashes": (0.03, 0.025, 0.02),
+        "hair_short": (0.05, 0.035, 0.03), "hair_long": (0.05, 0.035, 0.03),
+        "beard": (0.05, 0.035, 0.03), "shoes": (0.12, 0.09, 0.07),
+        "boots": (0.12, 0.09, 0.07),
+        "shirt": (0.08, 0.18, 0.35) if kind == "boy" else (0.38, 0.07, 0.045),
+        "trousers": (0.20, 0.14, 0.09) if kind == "boy" else (0.055, 0.065, 0.08),
+        "vest": (0.16, 0.075, 0.035), "cap": (0.04, 0.07, 0.12),
+        "jilbab": (0.30, 0.055, 0.075), "hijab": (0.38, 0.045, 0.065),
+    }
+    color = colours.get(base, (0.5, 0.5, 0.5))
+    if base not in cache:
+        m = bpy.data.materials.new(f"Kurdish_{base}")
+        m.use_nodes = True
+        m.use_backface_culling = False
+        p = m.node_tree.nodes.get("Principled BSDF")
+        p.inputs["Base Color"].default_value = (*color, 1)
+        p.inputs["Metallic"].default_value = 0
+        p.inputs["Roughness"].default_value = 0.22 if base in {"eyes", "teeth"} else 0.82
+        cache[base] = m
+    ob.data.materials.clear()
+    ob.data.materials.append(cache[base])
+    # MakeHuman uses COLOR_0 for garment/skin masks, not for display colours.
+    for attr in list(ob.data.color_attributes):
+        ob.data.color_attributes.remove(attr)
+
+
 def prepare(kind, low=False):
     arm = import_body(kind)
     high_names, low_names = OUTFITS[kind]
@@ -45,6 +75,7 @@ def prepare(kind, low=False):
             bpy.data.objects.remove(ob, do_unlink=True)
     # Facial blend shapes are not needed for locomotion; removing them lets the
     # high-detail meshes be decimated without losing skin weights.
+    material_cache = {}
     for ob in bpy.context.scene.objects:
         if ob.type != "MESH":
             continue
@@ -61,6 +92,7 @@ def prepare(kind, low=False):
         if not any(m.type == "ARMATURE" for m in ob.modifiers):
             mod = ob.modifiers.new("MakeHuman skin", "ARMATURE")
             mod.object = arm
+        style_material(ob, kind, material_cache)
     bpy.ops.object.select_all(action="DESELECT")
     arm.select_set(True)
     for ob in bpy.context.scene.objects:

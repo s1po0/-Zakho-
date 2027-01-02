@@ -4,7 +4,8 @@ works offline and over file:// (no runtime fetch of external assets).
 
 Sources: mintdotgg/free-low-poly-models (CC0 1.0, models by Quaternius / Kenney),
 https://github.com/mintdotgg/free-low-poly-models ; palm, plant, car and house
-assets are original procedural models; human bodies/motions are CC0 derived assets\nsee public/models/people-credits.md.
+assets are original procedural models; human bodies/motions are CC0 derived assets
+see public/models/people-credits.md.
 """
 import base64
 from pathlib import Path
