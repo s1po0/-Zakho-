@@ -1,6 +1,9 @@
 /** Real-scale Zakho (1 unit = 1 m, no vertical exaggeration), streamed in 250 m chunks. */
 import * as THREE from "three";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { M2U, H_BASE, elevationAtM, riverDistM, getBuildings, getRoads, getRivers } from "../scene/core";
+import { MODEL_B64 } from "../game/modelsData";
 
 import { nearBridge, bridgeY, buildBridge, buildShops, BAZAAR, type Shop } from "./landmarks";
 
@@ -107,23 +110,193 @@ function index() {
 }
 
 // ------------------------------------------------------------------ meshes
-function windowTexture() {
+// The playable world uses real metres. These tileable, neutral textures are
+// multiplied by the vertex colours so every chunk can share one material.
+function facadeTextures() {
   const c = document.createElement("canvas");
-  c.width = c.height = 64;
+  c.width = c.height = 256;
   const g = c.getContext("2d")!;
-  g.fillStyle = "#fff";
-  g.fillRect(0, 0, 64, 64);
-  g.fillStyle = "#6b5a48";
-  g.fillRect(18, 14, 28, 34);
-  g.fillStyle = "#47606e";
-  g.fillRect(21, 17, 22, 28);
-  g.fillStyle = "#6b5a48";
-  g.fillRect(31, 17, 2, 28);
+  const e = document.createElement("canvas");
+  e.width = e.height = 256;
+  const em = e.getContext("2d")!;
+  let seed = 19;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+
+  // Pale plaster/stone base; WALLS supplies the actual colour per building.
+  g.fillStyle = "#f4f1e9";
+  g.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 850; i++) {
+    const dark = rnd() > 0.48;
+    g.fillStyle = dark ? `rgba(65,52,35,${0.025 + rnd() * 0.055})` : `rgba(255,255,255,${0.04 + rnd() * 0.08})`;
+    g.fillRect(rnd() * 256, rnd() * 256, 1 + rnd() * 2, 1 + rnd() * 2);
+  }
+  // Fine masonry joints and a floor ledge make the repeated tile read as a facade.
+  g.strokeStyle = "rgba(72,58,42,0.14)";
+  g.lineWidth = 1;
+  for (let y = 32; y < 256; y += 64) {
+    g.beginPath(); g.moveTo(0, y); g.lineTo(256, y); g.stroke();
+    for (let x = 18 + (y % 128); x < 256; x += 74) {
+      g.beginPath(); g.moveTo(x, y); g.lineTo(x, y + 64); g.stroke();
+    }
+  }
+  g.fillStyle = "rgba(60,45,30,0.18)";
+  g.fillRect(0, 0, 256, 8);
+  g.fillStyle = "rgba(255,255,255,0.38)";
+  g.fillRect(0, 8, 256, 3);
+
+  // Recessed window, white frame, two panes and a stone sill.
+  g.fillStyle = "rgba(35,27,20,0.30)";
+  g.fillRect(56, 40, 144, 180);
+  g.fillStyle = "#e8e2d5";
+  g.fillRect(62, 46, 132, 168);
+  g.fillStyle = "#fffaf0";
+  g.fillRect(70, 54, 116, 152);
+  const glass = g.createLinearGradient(0, 60, 0, 200);
+  glass.addColorStop(0, "#314758");
+  glass.addColorStop(0.48, "#1d303f");
+  glass.addColorStop(1, "#263b49");
+  g.fillStyle = glass;
+  g.fillRect(76, 60, 104, 140);
+  g.fillStyle = "rgba(190,216,232,0.18)";
+  g.beginPath();
+  g.moveTo(80, 154); g.lineTo(142, 64); g.lineTo(164, 64); g.lineTo(96, 154);
+  g.closePath(); g.fill();
+  g.fillStyle = "#fffaf0";
+  g.fillRect(76, 126, 104, 5);
+  g.fillRect(126, 60, 5, 140);
+  g.fillStyle = "rgba(255,255,255,0.48)";
+  g.fillRect(58, 214, 140, 9);
+  g.fillStyle = "rgba(50,38,25,0.20)";
+  g.fillRect(58, 223, 140, 4);
+
+  // Only the glass emits at night; frames and walls remain dark.
+  em.fillStyle = "#000";
+  em.fillRect(0, 0, 256, 256);
+  const glow = em.createLinearGradient(0, 60, 0, 200);
+  glow.addColorStop(0, "#8a622c");
+  glow.addColorStop(0.5, "#ffe0a0");
+  glow.addColorStop(1, "#a87532");
+  em.fillStyle = glow;
+  em.fillRect(76, 60, 104, 140);
+  em.fillStyle = "#000";
+  em.fillRect(76, 126, 104, 5);
+  em.fillRect(126, 60, 5, 140);
+
+  const map = new THREE.CanvasTexture(c);
+  map.wrapS = map.wrapT = THREE.RepeatWrapping;
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = 4;
+  const emissive = new THREE.CanvasTexture(e);
+  emissive.wrapS = emissive.wrapT = THREE.RepeatWrapping;
+  emissive.colorSpace = THREE.SRGBColorSpace;
+  emissive.anisotropy = 4;
+  return { map, emissive };
+}
+const FACADE = facadeTextures();
+
+function asphaltTexture() {
+  const c = document.createElement("canvas");
+  c.width = c.height = 256;
+  const g = c.getContext("2d")!;
+  let seed = 77;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  g.fillStyle = "#c9c9c3";
+  g.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 1800; i++) {
+    g.fillStyle = rnd() > 0.45 ? `rgba(35,35,32,${0.05 + rnd() * 0.16})` : `rgba(255,255,250,${0.04 + rnd() * 0.12})`;
+    g.fillRect(rnd() * 256, rnd() * 256, 1 + rnd() * 2, 1 + rnd() * 2);
+  }
+  g.strokeStyle = "rgba(35,35,32,0.38)";
+  for (let i = 0; i < 5; i++) {
+    let x = rnd() * 256, y = rnd() * 256;
+    g.lineWidth = 0.7 + rnd();
+    g.beginPath(); g.moveTo(x, y);
+    for (let k = 0; k < 5; k++) { x += (rnd() - 0.5) * 54; y += (rnd() - 0.5) * 54; g.lineTo(x, y); }
+    g.stroke();
+  }
   const t = new THREE.CanvasTexture(c);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 4;
   return t;
+}
+const ASPHALT = asphaltTexture();
+
+function roofTexture() {
+  const c = document.createElement("canvas");
+  c.width = c.height = 256;
+  const g = c.getContext("2d")!;
+  let seed = 313;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  g.fillStyle = "#d8d8d0";
+  g.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 1500; i++) {
+    g.fillStyle = rnd() > 0.5 ? `rgba(45,43,37,${0.04 + rnd() * 0.13})` : `rgba(255,255,245,${0.04 + rnd() * 0.12})`;
+    g.fillRect(rnd() * 256, rnd() * 256, 1 + rnd() * 2, 1 + rnd() * 2);
+  }
+  for (let i = 0; i < 16; i++) {
+    const x = rnd() * 256, y = rnd() * 256, r = 10 + rnd() * 34;
+    const patch = g.createRadialGradient(x, y, 0, x, y, r);
+    patch.addColorStop(0, "rgba(55,52,44,0.12)"); patch.addColorStop(1, "rgba(55,52,44,0)");
+    g.fillStyle = patch; g.beginPath(); g.ellipse(x, y, r, r * 0.7, rnd() * Math.PI, 0, Math.PI * 2); g.fill();
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
+}
+const ROOF = roofTexture();
+
+interface PalmPart { geometry: THREE.BufferGeometry; material: THREE.Material }
+interface PalmTemplate { parts: PalmPart[]; minY: number; height: number }
+let palmPromise: Promise<PalmTemplate> | null = null;
+
+function makePalmTemplate(root: THREE.Group): PalmTemplate {
+  root.updateMatrixWorld(true);
+  const buckets = new Map<THREE.Material, THREE.BufferGeometry[]>();
+  root.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    let geometry = mesh.geometry.clone();
+    geometry.applyMatrix4(mesh.matrixWorld);
+    if (geometry.index) {
+      const flat = geometry.toNonIndexed();
+      geometry.dispose();
+      geometry = flat;
+    }
+    const material = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+    const list = buckets.get(material) ?? [];
+    list.push(geometry);
+    buckets.set(material, list);
+  });
+  const parts: PalmPart[] = [];
+  const box = new THREE.Box3();
+  for (const [material, geometries] of buckets) {
+    const geometry = mergeGeometries(geometries, false);
+    geometries.forEach((g) => g.dispose());
+    if (!geometry) throw new Error("Could not merge palm geometry");
+    geometry.computeBoundingBox();
+    box.union(geometry.boundingBox!);
+    material.side = THREE.DoubleSide;
+    parts.push({ geometry, material });
+  }
+  if (!parts.length) throw new Error("Palm GLB contains no meshes");
+  return { parts, minY: box.min.y, height: Math.max(0.1, box.max.y - box.min.y) };
+}
+
+/** Parse the embedded GLB once; the single-file build works from file:// too. */
+function loadPalmTemplate(): Promise<PalmTemplate> {
+  if (palmPromise) return palmPromise;
+  const b64 = MODEL_B64["palm-tree"];
+  if (!b64) return Promise.reject(new Error("palm-tree.glb is not embedded"));
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  palmPromise = new Promise<THREE.Group>((resolve, reject) => {
+    new GLTFLoader().parse(bytes.buffer, "", (gltf) => resolve(gltf.scene), reject);
+  }).then(makePalmTemplate);
+  return palmPromise;
 }
 
 const trunkGeo = new THREE.CylinderGeometry(0.18, 0.28, 3, 6).translate(0, 1.5, 0);
@@ -131,17 +304,14 @@ const crownGeo = new THREE.IcosahedronGeometry(2, 0).scale(1, 1.4, 1).translate(
 const trunkMat = new THREE.MeshLambertMaterial({ color: "#6e533a" });
 const crownMat = new THREE.MeshLambertMaterial({ color: "#5b7d3c", flatShading: true });
 
+interface TreeSpot { x: number; z: number; rotation: number; scale: number }
+
 /** Street trees: beside roads and along the river, never on a road or inside a house. */
-function trees(data: Cell | undefined) {
-  const spots: THREE.Matrix4[] = [];
-  const dummy = new THREE.Object3D();
+function treeSpots(data: Cell | undefined): TreeSpot[] {
+  const spots: TreeSpot[] = [];
   const add = (x: number, z: number, k: number) => {
     if (onRoad(x, z) || insideBuilding(x, deckY(x, z) + 1, z) || riverDistM(x, -z) < RIVER_W + 2) return;
-    dummy.position.set(x, terrainY(x, z), z);
-    dummy.rotation.y = k;
-    dummy.scale.setScalar(0.75 + (k % 7) / 14);
-    dummy.updateMatrix();
-    spots.push(dummy.matrix.clone());
+    spots.push({ x, z, rotation: k, scale: 0.75 + (k % 7) / 14 });
   };
   (data?.segs ?? []).forEach((s, i) => {
     if (i % 3) return;
@@ -152,33 +322,80 @@ function trees(data: Cell | undefined) {
     const dx = s.bx - s.ax, dz = s.bz - s.az, l = Math.hypot(dx, dz) || 1, off = (i % 2 ? 1 : -1) * (RIVER_W + 5 + (i % 5));
     add(s.ax - (dz / l) * off, s.az + (dx / l) * off, i);
   });
+  return spots;
+}
+
+/** Three instanced draws per chunk: bark, fronds and dates from the Blender GLB. */
+function palmTrees(spots: TreeSpot[], template: PalmTemplate) {
+  if (!spots.length) return [];
+  const dummy = new THREE.Object3D();
+  return template.parts.map(({ geometry, material }) => {
+    const m = new THREE.InstancedMesh(geometry, material, spots.length);
+    spots.forEach((s, i) => {
+      const scale = (5.6 / template.height) * s.scale;
+      dummy.position.set(s.x, terrainY(s.x, s.z) - template.minY * scale, s.z);
+      dummy.rotation.set(0, s.rotation, 0);
+      dummy.scale.setScalar(scale);
+      dummy.updateMatrix();
+      m.setMatrixAt(i, dummy.matrix);
+    });
+    m.castShadow = true;
+    m.receiveShadow = true;
+    m.computeBoundingSphere();
+    return m;
+  });
+}
+
+/** Keep a lightweight procedural fallback until the embedded GLB has parsed. */
+function trees(data: Cell | undefined, palm: PalmTemplate | null) {
+  const spots = treeSpots(data);
+  if (palm) return palmTrees(spots, palm);
+  const dummy = new THREE.Object3D();
+  const matrices = spots.map((s) => {
+    dummy.position.set(s.x, terrainY(s.x, s.z), s.z);
+    dummy.rotation.set(0, s.rotation, 0);
+    dummy.scale.setScalar(s.scale);
+    dummy.updateMatrix();
+    return dummy.matrix.clone();
+  });
   return [[trunkGeo, trunkMat], [crownGeo, crownMat]].map(([geo, mat]) => {
-    const m = new THREE.InstancedMesh(geo as THREE.BufferGeometry, mat as THREE.Material, spots.length);
-    spots.forEach((s, i) => m.setMatrixAt(i, s));
+    const m = new THREE.InstancedMesh(geo as THREE.BufferGeometry, mat as THREE.Material, matrices.length);
+    matrices.forEach((matrix, i) => m.setMatrixAt(i, matrix));
     m.castShadow = true;
     m.computeBoundingSphere();
     return m;
   });
 }
 
-/** Noise texture so bare ground reads as earth and grass. */
+/** Neutral earth/grass grain; vertex colours still determine the land use. */
 function grainTexture() {
   const c = document.createElement("canvas");
-  c.width = c.height = 128;
+  c.width = c.height = 256;
   const g = c.getContext("2d")!;
-  g.fillStyle = "#fff";
-  g.fillRect(0, 0, 128, 128);
+  g.fillStyle = "#f2f2e9";
+  g.fillRect(0, 0, 256, 256);
   let seed = 7;
   const r = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  for (let i = 0; i < 2600; i++) {
-    g.fillStyle = `rgba(${60 + (i % 50)},${50 + (i % 40)},20,${0.08 + (i % 5) * 0.04})`;
-    g.fillRect(r() * 128, r() * 128, 1 + (i % 3), 1 + (i % 2));
+  for (let i = 0; i < 3200; i++) {
+    const dark = r() > 0.48;
+    g.fillStyle = dark ? `rgba(45,55,25,${0.04 + r() * 0.12})` : `rgba(255,250,220,${0.04 + r() * 0.12})`;
+    g.fillRect(r() * 256, r() * 256, 1 + r() * 3, 1 + r() * 2);
+  }
+  for (let i = 0; i < 24; i++) {
+    const x = r() * 256, y = r() * 256, radius = 12 + r() * 38;
+    const patch = g.createRadialGradient(x, y, 0, x, y, radius);
+    patch.addColorStop(0, r() > 0.5 ? "rgba(70,85,35,0.10)" : "rgba(110,85,45,0.09)");
+    patch.addColorStop(1, "rgba(0,0,0,0)");
+    g.fillStyle = patch;
+    g.beginPath(); g.ellipse(x, y, radius, radius * 0.65, r() * Math.PI, 0, Math.PI * 2); g.fill();
   }
   const t = new THREE.CanvasTexture(c);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
   return t;
 }
+const GRAIN = grainTexture();
 
 const tankGeo = new THREE.CylinderGeometry(0.7, 0.7, 1.3, 8).translate(0, 0.65, 0);
 const tankMat = new THREE.MeshLambertMaterial({ color: "#d9dde0" });
@@ -207,19 +424,6 @@ function shops(data: Cell | undefined) {
   });
 }
 
-function glowTexture() {
-  const c = document.createElement("canvas");
-  c.width = c.height = 64;
-  const g = c.getContext("2d")!;
-  g.fillStyle = "#000";
-  g.fillRect(0, 0, 64, 64);
-  g.fillStyle = "#c8a060";
-  g.fillRect(21, 17, 22, 28);
-  const t = new THREE.CanvasTexture(c);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  return t;
-}
-
 class Soup {
   pos: number[] = []; col: number[] = []; uv: number[] = [];
   quad(p: number[][], c: THREE.Color, u = 0, v = 0) {
@@ -245,18 +449,61 @@ class Soup {
 
 export class World {
   group = new THREE.Group();
+  /** Set after the embedded palm GLB has been parsed and chunk trees rebuilt. */
+  palmLoaded = false;
   private loaded = new Map<string, THREE.Group>();
-  private wallMat = new THREE.MeshLambertMaterial({ vertexColors: true, map: windowTexture(), emissiveMap: glowTexture(), emissive: "#ffb45e", emissiveIntensity: 0, side: THREE.DoubleSide });
-  private groundMat = new THREE.MeshLambertMaterial({ vertexColors: true, map: grainTexture(), side: THREE.DoubleSide });
+  private palm: PalmTemplate | null = null;
+  private palmRequested = false;
+  private alive = true;
+  private wallMat = new THREE.MeshStandardMaterial({ vertexColors: true, map: FACADE.map, emissiveMap: FACADE.emissive, emissive: "#ffb45e", emissiveIntensity: 0, roughness: 0.88, metalness: 0, side: THREE.DoubleSide });
+  private groundMat = new THREE.MeshStandardMaterial({ vertexColors: true, map: GRAIN, roughness: 0.98, metalness: 0, side: THREE.DoubleSide });
+  private roadMat = new THREE.MeshStandardMaterial({ vertexColors: true, map: ASPHALT, bumpMap: ASPHALT, bumpScale: 0.06, roughness: 0.96, metalness: 0, side: THREE.DoubleSide });
+  private roofMat = new THREE.MeshStandardMaterial({ vertexColors: true, map: ROOF, roughness: 0.96, metalness: 0, side: THREE.DoubleSide });
   private flatMat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
   constructor(private radius: number) {
     index();
     this.group.add(buildBridge());
+    void this.loadPalm();
+  }
+
+  private async loadPalm() {
+    if (this.palmRequested) return;
+    this.palmRequested = true;
+    try {
+      this.palm = await loadPalmTemplate();
+      if (!this.alive) return;
+      // The first chunks may have used the fallback; rebuild just those chunks
+      // once so the actual Blender asset is used everywhere.
+      for (const [k, old] of [...this.loaded]) {
+        const [cx, cz] = k.split(",").map(Number);
+        this.removeChunk(k, old);
+        const rebuilt = this.build(cx, cz);
+        this.loaded.set(k, rebuilt);
+        this.group.add(rebuilt);
+      }
+      this.palmLoaded = true;
+    } catch (error) {
+      console.error("Could not load palm-tree.glb", error);
+    }
+  }
+
+  private removeChunk(k: string, g: THREE.Group) {
+    for (const o of g.children) {
+      if (o.userData.own) (o as THREE.Mesh).geometry.dispose();
+      if ((o as THREE.InstancedMesh).isInstancedMesh) (o as THREE.InstancedMesh).dispose();
+    }
+    this.group.remove(g);
+    this.loaded.delete(k);
+  }
+
+  dispose() {
+    this.alive = false;
+    for (const [k, g] of [...this.loaded]) this.removeChunk(k, g);
   }
 
   private build(cx: number, cz: number) {
     const g = new THREE.Group();
-    const ground = new Soup(), flat = new Soup(), walls = new Soup(), c = new THREE.Color();
+    const ground = new Soup(), flat = new Soup(), roads = new Soup(), roofs = new Soup(), walls = new Soup(), c = new THREE.Color();
     const N = 25, st = CHUNK / N;
     for (let i = 0; i < N; i++)
       for (let j = 0; j < N; j++) {
@@ -266,14 +513,14 @@ export class World {
         ground.quad([[x, terrainY(x, z), z], [x, terrainY(x, z + st), z + st], [x + st, terrainY(x + st, z + st), z + st], [x + st, terrainY(x + st, z), z]], c, 2, 2);
       }
     const data = cells.get(key(cx, cz));
-    const ribbon = (s: Seg, y: (x: number, z: number) => number, color: string) => {
+    const ribbon = (s: Seg, y: (x: number, z: number) => number, color: string, soup: Soup) => {
       const dx = s.bx - s.ax, dz = s.bz - s.az, l = Math.hypot(dx, dz) || 1;
       const ox = (-dz / l) * s.w / 2, oz = (dx / l) * s.w / 2;
       const v = (x: number, z: number) => [x, y(x, z), z];
-      flat.quad([v(s.ax + ox, s.az + oz), v(s.bx + ox, s.bz + oz), v(s.bx - ox, s.bz - oz), v(s.ax - ox, s.az - oz)], c.set(color));
+      soup.quad([v(s.ax + ox, s.az + oz), v(s.bx + ox, s.bz + oz), v(s.bx - ox, s.bz - oz), v(s.ax - ox, s.az - oz)], c.set(color), l / 4, s.w / 4);
     };
-    for (const s of data?.water ?? []) ribbon(s, (x, z) => deckY(x, z) - 1.6, "#2f7f8c");
-    for (const s of data?.segs ?? []) ribbon(s, (x, z) => deckY(x, z) + 0.08 + s.w * 0.005, s.w >= 8 ? "#4a4a4d" : "#6a655f");
+    for (const s of data?.water ?? []) ribbon(s, (x, z) => deckY(x, z) - 1.6, "#2f7f8c", flat);
+    for (const s of data?.segs ?? []) ribbon(s, (x, z) => deckY(x, z) + 0.08 + s.w * 0.005, s.w >= 8 ? "#4a4a4d" : "#6a655f", roads);
     for (const b of data?.boxes ?? []) {
       const co = Math.cos(b.rot), si = Math.sin(b.rot);
       const corner = (lx: number, lz: number, y: number) => [b.x + lx * co + lz * si, y, b.z - lx * si + lz * co];
@@ -285,11 +532,11 @@ export class World {
         const len = Math.hypot(bx - ax, bz - az);
         walls.quad([corner(ax, az, y0), corner(bx, bz, y0), corner(bx, bz, top), corner(ax, az, top)], c, Math.max(1, Math.round(len / 3)), (top - y0) / 3);
       }
-      flat.quad(k.map(([x, z]) => corner(x, z, top)), c.multiplyScalar(0.72));
+      roofs.quad(k.map(([x, z]) => corner(x, z, top)), c.multiplyScalar(0.72), 2, 2);
     }
     // shops are created once per cell and reused when the chunk reloads
     if (data && !data.shopsBuilt) { data.shopsBuilt = true; shops(data); }
-    g.add(ground.mesh(this.groundMat), flat.mesh(this.flatMat), ...trees(data), tanks(data), ...buildShops(data?.shops ?? []));
+    g.add(ground.mesh(this.groundMat), flat.mesh(this.flatMat), roads.mesh(this.roadMat), roofs.mesh(this.roofMat), ...trees(data, this.palm), tanks(data), ...buildShops(data?.shops ?? []));
     const w = walls.mesh(this.wallMat);
     w.castShadow = true;
     g.add(w);
@@ -314,15 +561,10 @@ export class World {
       this.loaded.set(key(cx, cz), g);
       this.group.add(g);
     }
-    for (const [k, g] of this.loaded) {
+    for (const [k, g] of [...this.loaded]) {
       const [cx, cz] = k.split(",").map(Number);
       if (Math.max(Math.abs(cx - px), Math.abs(cz - pz)) <= R + 1) continue;
-      for (const o of g.children) {
-        if (o.userData.own) (o as THREE.Mesh).geometry.dispose();
-        if ((o as THREE.InstancedMesh).isInstancedMesh) (o as THREE.InstancedMesh).dispose(); // free instance buffers
-      }
-      this.group.remove(g);
-      this.loaded.delete(k);
+      this.removeChunk(k, g); // free instance buffers and owned chunk geometry
     }
   }
 }

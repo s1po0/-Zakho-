@@ -8,6 +8,8 @@ p.on("pageerror", (e) => errors.push(e.message));
 p.on("console", (m) => m.type() === "error" && errors.push(m.text()));
 await p.goto(`file://${process.cwd()}/dist/index.html#play`);
 await p.waitForFunction(() => window.__game, null, { timeout: 90000 });
+// Do not take the #play screenshots until the embedded Blender palm is ready.
+await p.waitForFunction(() => window.__game?.world?.palmLoaded === true, null, { timeout: 30000 });
 await p.waitForTimeout(8000);
 await p.screenshot({ path: "shots/0-start.png" });
 await p.getByText("دەست پێ بکە").click();

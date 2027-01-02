@@ -219,6 +219,7 @@ export class Game {
 
   dispose() {
     cancelAnimationFrame(this.raf);
+    this.world.dispose();
     this.sound.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();
