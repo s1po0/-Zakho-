@@ -484,36 +484,54 @@ function windMaterial(source: THREE.Material, list: THREE.MeshStandardMaterial[]
   return material;
 }
 
-/** Instance a normalized GLB while preserving its node transforms and materials. */
+/** Bake node transforms, merge by material, then instance each material once. */
 function instanceModel(name: string, size: number, spots: PlantSpot[], axis: "height" | "length" = "height", wind?: THREE.MeshStandardMaterial[]) {
   if (!spots.length) return [];
   const useWind = wind !== undefined;
   const { root } = model(name, size, axis);
   root.updateMatrixWorld(true);
-  const out: THREE.InstancedMesh[] = [];
-  const base = new THREE.Matrix4(), at = new THREE.Matrix4();
-  const position = new THREE.Vector3(), quaternion = new THREE.Quaternion(), scale = new THREE.Vector3();
-  const up = new THREE.Vector3(0, 1, 0);
+  const buckets = new Map<string, { material: THREE.Material; geometries: THREE.BufferGeometry[] }>();
   root.traverse((n) => {
     const part = n as THREE.Mesh;
     if (!part.isMesh) return;
+    let geometry = part.geometry.clone();
+    geometry.applyMatrix4(part.matrixWorld);
+    if (geometry.index) {
+      const flat = geometry.toNonIndexed();
+      geometry.dispose();
+      geometry = flat;
+    }
     const source = Array.isArray(part.material) ? part.material[0] : part.material;
+    const attributes = Object.keys(geometry.attributes).sort().join(",");
+    const id = `${source.uuid}:${attributes}`;
+    const bucket = buckets.get(id) ?? { material: source, geometries: [] };
+    bucket.geometries.push(geometry);
+    buckets.set(id, bucket);
+  });
+  const out: THREE.InstancedMesh[] = [];
+  const base = new THREE.Matrix4();
+  const position = new THREE.Vector3(), quaternion = new THREE.Quaternion(), scale = new THREE.Vector3();
+  const up = new THREE.Vector3(0, 1, 0);
+  for (const { material: source, geometries } of buckets.values()) {
+    const geometry = mergeGeometries(geometries, false);
+    geometries.forEach((g) => g.dispose());
+    if (!geometry) throw new Error(`Could not merge ${name} geometry`);
     const material = useWind ? windMaterial(source, wind!) : source;
-    const m = new THREE.InstancedMesh(part.geometry, material, spots.length);
+    const m = new THREE.InstancedMesh(geometry, material, spots.length);
     spots.forEach((s, i) => {
       position.set(s.x, terrainY(s.x, s.z), s.z);
       quaternion.setFromAxisAngle(up, s.rotation);
       scale.setScalar(s.scale);
       base.compose(position, quaternion, scale);
-      at.multiplyMatrices(base, part.matrixWorld);
-      m.setMatrixAt(i, at);
+      m.setMatrixAt(i, base);
     });
-    m.castShadow = true;
+    m.castShadow = name !== "grass-clump" && name !== "grass-lod";
     m.receiveShadow = true;
     m.computeBoundingSphere();
+    m.userData.own = true; // merged geometry is private to this chunk
     if (useWind) m.userData.ownMaterial = true;
     out.push(m);
-  });
+  }
   return out;
 }
 
