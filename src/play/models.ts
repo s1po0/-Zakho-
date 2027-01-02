@@ -1,4 +1,4 @@
-/** The CC0 GLB models (Quaternius / Kenney), embedded so the single-file build works offline. */
+/** Embedded CC0 and original Blender GLB models; no runtime asset fetches. */
 import * as THREE from "three";
 import { GLTFLoader, type GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { clone } from "three/examples/jsm/utils/SkeletonUtils.js";

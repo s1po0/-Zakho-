@@ -371,7 +371,11 @@ function palmTrees(spots: TreeSpot[], template: PalmTemplate) {
 /** Keep a lightweight procedural fallback until the embedded GLB has parsed. */
 function trees(data: Cell | undefined, palm: PalmTemplate | null) {
   const spots = treeSpots(data);
-  if (palm) return palmTrees(spots, palm);
+  if (palm) {
+    const real = spots.filter((_, i) => i % 3 === 0);
+    const palms = spots.filter((_, i) => i % 3 !== 0);
+    return [...palmTrees(palms, palm), ...instanceModel("real-tree", 8, real)];
+  }
   const dummy = new THREE.Object3D();
   const matrices = spots.map((s) => {
     dummy.position.set(s.x, terrainY(s.x, s.z), s.z);
@@ -425,6 +429,113 @@ function props(data: Cell | undefined) {
     });
   }
   return out;
+}
+
+interface PlantSpot { x: number; z: number; rotation: number; scale: number }
+
+function plantAllowed(x: number, z: number) {
+  return !onRoad(x, z) && !insideBuilding(x, deckY(x, z) + 1, z) && riverDistM(x, -z) >= RIVER_W + 2;
+}
+
+/** A bounded number of roadside/riverside clumps per chunk; far clumps use LOD. */
+function grassSpots(data: Cell | undefined): PlantSpot[] {
+  const spots: PlantSpot[] = [];
+  const add = (x: number, z: number, k: number) => {
+    if (spots.length >= 100 || !plantAllowed(x, z)) return;
+    spots.push({ x, z, rotation: k * 1.7, scale: 0.75 + (k % 5) * 0.12 });
+  };
+  (data?.segs ?? []).forEach((s, i) => {
+    if (i % 2) return;
+    const dx = s.bx - s.ax, dz = s.bz - s.az, l = Math.hypot(dx, dz) || 1;
+    for (let k = 0; k < 5; k++) {
+      const t = (k + 0.5) / 5, side = (k % 2 ? 1 : -1) * (s.w / 2 + 1.1 + (k % 3) * 0.7);
+      add(s.ax + dx * t - (dz / l) * side, s.az + dz * t + (dx / l) * side, i * 5 + k);
+    }
+  });
+  (data?.water ?? []).forEach((s, i) => {
+    if (i % 3) return;
+    const dx = s.bx - s.ax, dz = s.bz - s.az, l = Math.hypot(dx, dz) || 1;
+    const side = (i % 2 ? 1 : -1) * (RIVER_W + 4 + (i % 4));
+    add(s.ax - (dz / l) * side, s.az + (dx / l) * side, i + 300);
+  });
+  return spots;
+}
+
+function windMaterial(source: THREE.Material, list: THREE.MeshStandardMaterial[]) {
+  const material = source.clone() as THREE.MeshStandardMaterial;
+  material.side = THREE.DoubleSide;
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uWindTime = { value: 0 };
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nuniform float uWindTime;")
+      .replace("#include <begin_vertex>", `#include <begin_vertex>
+        #ifdef USE_INSTANCING
+          vec2 windBase = instanceMatrix[3].xz;
+        #else
+          vec2 windBase = vec2(0.0);
+        #endif
+        float windHeight = max(position.y, 0.0);
+        transformed.x += sin(uWindTime * 1.8 + windBase.x * 0.32 + windBase.y * 0.27) * windHeight * 0.10;
+        transformed.z += cos(uWindTime * 1.3 + windBase.x * 0.21) * windHeight * 0.045;`);
+    material.userData.windShader = shader;
+  };
+  material.customProgramCacheKey = () => "zakho-grass-wind";
+  list.push(material);
+  return material;
+}
+
+/** Instance a normalized GLB while preserving its node transforms and materials. */
+function instanceModel(name: string, size: number, spots: PlantSpot[], axis: "height" | "length" = "height", wind?: THREE.MeshStandardMaterial[]) {
+  if (!spots.length) return [];
+  const useWind = wind !== undefined;
+  const { root } = model(name, size, axis);
+  root.updateMatrixWorld(true);
+  const out: THREE.InstancedMesh[] = [];
+  const base = new THREE.Matrix4(), at = new THREE.Matrix4();
+  const position = new THREE.Vector3(), quaternion = new THREE.Quaternion(), scale = new THREE.Vector3();
+  const up = new THREE.Vector3(0, 1, 0);
+  root.traverse((n) => {
+    const part = n as THREE.Mesh;
+    if (!part.isMesh) return;
+    const source = Array.isArray(part.material) ? part.material[0] : part.material;
+    const material = useWind ? windMaterial(source, wind!) : source;
+    const m = new THREE.InstancedMesh(part.geometry, material, spots.length);
+    spots.forEach((s, i) => {
+      position.set(s.x, terrainY(s.x, s.z), s.z);
+      quaternion.setFromAxisAngle(up, s.rotation);
+      scale.setScalar(s.scale);
+      base.compose(position, quaternion, scale);
+      at.multiplyMatrices(base, part.matrixWorld);
+      m.setMatrixAt(i, at);
+    });
+    m.castShadow = true;
+    m.receiveShadow = true;
+    m.computeBoundingSphere();
+    if (useWind) m.userData.ownMaterial = true;
+    out.push(m);
+  });
+  return out;
+}
+
+function bushSpots(data: Cell | undefined): PlantSpot[] {
+  return treeSpots(data).filter((_, i) => i % 4 === 1).flatMap((s, i) => {
+    const x = s.x + 1.7, z = s.z - 1.1;
+    return plantAllowed(x, z) ? [{ ...s, x, z, rotation: s.rotation + 0.8, scale: 0.75 + (i % 3) * 0.15 }] : [];
+  });
+}
+
+function plants(data: Cell | undefined, focusX: number, focusZ: number, wind: THREE.MeshStandardMaterial[]) {
+  const near: PlantSpot[] = [], far: PlantSpot[] = [];
+  for (const s of grassSpots(data)) {
+    const distance = Math.hypot(s.x - focusX, s.z - focusZ);
+    if (distance > 220) continue;
+    (distance < 85 ? near : far).push(s);
+  }
+  return [
+    ...instanceModel("grass-clump", 0.55, near, "height", wind),
+    ...instanceModel("grass-lod", 0.45, far, "height", wind),
+    ...instanceModel("bush", 1.25, bushSpots(data)),
+  ];
 }
 
 const tankGeo = new THREE.CylinderGeometry(0.7, 0.7, 1.3, 8).translate(0, 0.65, 0);
@@ -487,6 +598,9 @@ export class World {
   private palm: PalmTemplate | null = null;
   private palmRequested = false;
   private alive = true;
+  private focusX = 0;
+  private focusZ = 0;
+  private windMaterials: THREE.MeshStandardMaterial[] = [];
   private wallMat = new THREE.MeshStandardMaterial({ vertexColors: true, map: FACADE.map, emissiveMap: FACADE.emissive, emissive: "#ffb45e", emissiveIntensity: 0, roughness: 0.88, metalness: 0, side: THREE.DoubleSide });
   private groundMat = new THREE.MeshStandardMaterial({
     vertexColors: true, map: SOIL.map, normalMap: SOIL.normalMap, normalScale: new THREE.Vector2(0.7, 0.7),
@@ -531,6 +645,11 @@ export class World {
   private removeChunk(k: string, g: THREE.Group) {
     for (const o of g.children) {
       if (o.userData.own) (o as THREE.Mesh).geometry.dispose();
+      if (o.userData.ownMaterial) {
+        const material = (o as THREE.Mesh).material;
+        if (Array.isArray(material)) material.forEach((m) => m.dispose());
+        else material.dispose();
+      }
       if ((o as THREE.InstancedMesh).isInstancedMesh) (o as THREE.InstancedMesh).dispose();
     }
     this.group.remove(g);
@@ -580,7 +699,7 @@ export class World {
     // shops are created once per cell and reused when the chunk reloads
     if (data && !data.shopsBuilt) { data.shopsBuilt = true; shops(data); }
     if (data?.water.length) g.add(water.mesh(this.waterMat));
-    g.add(ground.mesh(this.groundMat), grass.mesh(this.grassMat), flat.mesh(this.flatMat), roads.mesh(this.roadMat), roofs.mesh(this.roofMat), ...trees(data, this.palm), ...props(data), tanks(data), ...buildShops(data?.shops ?? []));
+    g.add(ground.mesh(this.groundMat), grass.mesh(this.grassMat), flat.mesh(this.flatMat), roads.mesh(this.roadMat), roofs.mesh(this.roofMat), ...trees(data, this.palm), ...plants(data, this.focusX, this.focusZ, this.windMaterials), ...props(data), tanks(data), ...buildShops(data?.shops ?? []));
     const w = walls.mesh(this.wallMat);
     w.castShadow = true;
     g.add(w);
@@ -594,6 +713,13 @@ export class World {
 
   /** Load at most `budget` missing chunks (nearest first) and drop far ones. */
   update(x: number, z: number, budget = 1) {
+    this.focusX = x;
+    this.focusZ = z;
+    const windTime = performance.now() / 1000;
+    for (const material of this.windMaterials) {
+      const shader = material.userData.windShader as { uniforms: { uWindTime: { value: number } } } | undefined;
+      if (shader) shader.uniforms.uWindTime.value = windTime;
+    }
     const px = ci(x), pz = ci(z), R = this.radius;
     const want: [number, number, number][] = [];
     for (let i = -R; i <= R; i++)
