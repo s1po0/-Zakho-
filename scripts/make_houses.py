@@ -113,16 +113,18 @@ def house(filename, width, depth, height, wall_color, variant, lod=False):
     box("DoorLintel", (0, -depth / 2 - 0.10, 2.42), (1.65, 0.18, 0.18), stone)
     box("DoorStep", (0, -depth / 2 - 0.42, 0.12), (1.8, 0.75, 0.24), stone)
     box("EntryCanopy", (0, -depth / 2 - 0.48, 2.75), (2.1, 1.0, 0.14), roof)
-    # Repeated framed windows on every storey, plus side windows.
-    rows = max(1, int((height - 1.5) / 2.7))
+    box("RearDoor", (0, depth / 2 + 0.07, 1.18), (1.25, 0.14, 2.25), wood)
+    box("RearDoorLintel", (0, depth / 2 + 0.10, 2.42), (1.65, 0.18, 0.18), stone)
+    box("RearDoorStep", (0, depth / 2 + 0.42, 0.12), (1.8, 0.75, 0.24), stone)
+    # Repeated framed windows on every storey and on every facade.
+    rows = max(1, int((height - 1.5) / 2.65) + 1)
     for row in range(rows):
         z = 2.0 + row * 2.65
         if z + 0.8 > height:
             continue
         for x in (-width * 0.29, width * 0.29):
-            window_front(x, -depth / 2 - 0.08, z, 1.05, 1.35, glass, frame, stone, -1)
-        if row % 2 == variant % 2:
-            window_front(0, depth / 2 + 0.08, z, 1.15, 1.35, glass, frame, stone, 1)
+            window_front(x, -depth / 2 - 0.08, z, 1.15, 1.45, glass, frame, stone, -1)
+            window_front(x, depth / 2 + 0.08, z, 1.15, 1.45, glass, frame, stone, 1)
         if not lod:
             for side in (-1, 1):
                 window_side(side * (width / 2 + 0.08), 0, z, 1.1, 1.35, glass, frame, stone, side)

@@ -427,7 +427,7 @@ function instanceModel(name: string, size: number, spots: PlantSpot[], axis: "he
 }
 
 interface HouseInfo { w: number; d: number; h: number }
-interface HouseSpot { x: number; y: number; z: number; rotation: number; sx: number; sy: number; sz: number }
+interface HouseSpot { x: number; y: number; z: number; rotation: number; sx: number; sy: number; sz: number; tint: THREE.Color }
 
 // Blender origin is the centre of the wall footprint at street level. The
 // buried foundation extends to y=-2; balconies and roof details may overhang.
@@ -482,7 +482,9 @@ function instanceHouse(name: string, spots: HouseSpot[], glassMaterials: Set<THR
       scale.set(s.sx, s.sy, s.sz);
       matrix.compose(position, quaternion, scale);
       m.setMatrixAt(i, matrix);
+      if (material.name !== "WindowGlass") m.setColorAt(i, s.tint);
     });
+    if (m.instanceColor) m.instanceColor.needsUpdate = true;
     m.castShadow = true;
     m.receiveShadow = true;
     m.computeBoundingSphere();
@@ -510,6 +512,7 @@ function houses(data: Cell | undefined, focusX: number, focusZ: number, glassMat
         x: b.x + lx * co, y: b.y, z: b.z - lx * si,
         rotation: b.rot + (b.v % 4 === 0 ? Math.PI : 0),
         sx: moduleWidth / info.w, sy: height / info.h, sz: depth / info.d,
+        tint: new THREE.Color().setRGB(0.82 + (b.v % 4) * 0.055, 0.80 + (b.v % 3) * 0.06, 0.76 + (b.v % 5) * 0.045),
       };
       const list = groups.get(name) ?? [];
       list.push(spot);
