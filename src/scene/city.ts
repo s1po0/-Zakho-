@@ -21,7 +21,7 @@ import {
   pointInPoly,
   clamp,
 } from "./core";
-import { makeWaterTextures, makeGlowTexture } from "./textures";
+import { makeWaterTextures, makeGlowTexture, makeFacadeAtlas, makeAsphaltTexture, makeGroundDetailTexture } from "./textures";
 
 type P2 = [number, number];
 
@@ -42,9 +42,6 @@ const SURFACE_COLORS: Record<number, string[]> = {
 const ROAD_COLORS = ["#dad2c3", "#d7cdbc", "#d4cab9", "#d1c7b6", "#cfc5b4", "#d7cebd", "#ded6c6"];
 const ROAD_WIDTH = [0.3, 0.26, 0.21, 0.17, 0.13, 0.095, 0.075];
 const ROAD_OFFSET = [0.055, 0.052, 0.048, 0.044, 0.04, 0.036, 0.034];
-const BUILDING_COLORS = [
-  "#e9dcc4", "#dccbae", "#f0e6d3", "#d6b98d", "#c58e6d", "#b97f62", "#cbc3b4", "#e2cfae",
-];
 const CAR_COLORS = ["#f2ede2", "#dad4c8", "#b9553f", "#455a5f", "#c9b37e", "#3d3f44", "#8c9a8e"];
 
 const hashStr = (s: string): number => {
@@ -191,7 +188,16 @@ function buildSurfaces(): { mesh: THREE.Mesh; material: THREE.MeshStandardMateri
   geo.setAttribute("color", new THREE.Float32BufferAttribute(acc.col, 3));
   geo.setIndex(acc.idx);
   geo.computeVertexNormals();
-  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0 });
+  const groundMap = makeGroundDetailTexture();
+  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0, map: groundMap });
+  material.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying vec3 vZwPos;")
+      .replace("#include <worldpos_vertex>", "#include <worldpos_vertex>\n vZwPos = (modelMatrix * vec4(transformed, 1.0)).xyz;");
+    sh.fragmentShader = sh.fragmentShader
+      .replace("#include <common>", "#include <common>\nvarying vec3 vZwPos;")
+      .replace("#include <map_fragment>", "diffuseColor *= texture2D(map, vZwPos.xz * 14.0);");
+  };
   const mesh = new THREE.Mesh(geo, material);
   mesh.receiveShadow = true;
   mesh.name = "landuse";
@@ -249,7 +255,18 @@ function buildRoads(): { mesh: THREE.Mesh; material: THREE.MeshStandardMaterial 
   geo.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
   geo.setIndex(idx);
   geo.computeVertexNormals();
-  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88, metalness: 0 });
+  const asphalt = makeAsphaltTexture();
+  const material = new THREE.MeshStandardMaterial({
+    vertexColors: true, roughness: 0.94, metalness: 0, map: asphalt, bumpMap: asphalt, bumpScale: 0.4,
+  });
+  material.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying vec3 vZwPos;")
+      .replace("#include <worldpos_vertex>", "#include <worldpos_vertex>\n vZwPos = (modelMatrix * vec4(transformed, 1.0)).xyz;");
+    sh.fragmentShader = sh.fragmentShader
+      .replace("#include <common>", "#include <common>\nvarying vec3 vZwPos;")
+      .replace("#include <map_fragment>", "diffuseColor *= texture2D(map, vZwPos.xz * 20.0);");
+  };
   const mesh = new THREE.Mesh(geo, material);
   mesh.receiveShadow = true;
   mesh.name = "roads";
@@ -347,13 +364,58 @@ function buildBuildings(): { mesh: THREE.InstancedMesh; material: THREE.MeshStan
   }
   geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
 
+  // per-instance facade style for the atlas
+  const tiles = new Float32Array(B.n);
+  for (let i = 0; i < B.n; i++) tiles[i] = (B.variant[i] * 3 + i * 5) % 8;
+  geo.setAttribute("aTile", new THREE.InstancedBufferAttribute(tiles, 1));
+
+  const { map: facadeMap, emissive: facadeEmissive } = makeFacadeAtlas();
   const material = new THREE.MeshStandardMaterial({
+    map: facadeMap,
+    emissiveMap: facadeEmissive,
+    emissive: new THREE.Color("#ffc389"),
+    emissiveIntensity: 0,
     vertexColors: true,
     roughness: 0.82,
     metalness: 0.0,
-    emissive: new THREE.Color("#ff9a4d"),
-    emissiveIntensity: 0,
   });
+  material.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader
+      .replace("#include <common>", `#include <common>
+        attribute float aTile;
+        varying float vTile;
+        varying vec3 vScl;
+        varying vec3 vONrm;`)
+      .replace("#include <begin_vertex>", `#include <begin_vertex>
+        #ifdef USE_INSTANCING
+          vScl = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
+        #else
+          vScl = vec3(1.0);
+        #endif
+        vTile = aTile;
+        vONrm = normal;`);
+    sh.fragmentShader = sh.fragmentShader
+      .replace("#include <common>", `#include <common>
+        varying float vTile;
+        varying vec3 vScl;
+        varying vec3 vONrm;
+        vec2 zakhoCell(vec2 uv, vec2 rep, vec2 base, vec2 span) { return base + fract(uv * rep) * span; }`)
+      .replace("#include <map_fragment>", `
+        vec3 nA = normalize(vONrm);
+        vec2 zFuv;
+        if (abs(nA.y) > 0.5) {
+          zFuv = zakhoCell(vMapUv, vec2(vScl.x, vScl.z) * 0.30, vec2(0.0, 0.6667), vec2(1.0, 0.3333));
+        } else {
+          float wfac = abs(nA.x) > 0.5 ? vScl.z : vScl.x;
+          float bays = max(wfac / 0.38, 1.0);
+          float floors = max(vScl.y / 0.135, 1.0);
+          float zcol = mod(vTile, 4.0);
+          float zrow = floor(vTile / 4.0);
+          zFuv = zakhoCell(vMapUv, vec2(bays, floors), vec2(zcol * 0.25, zrow * 0.3333), vec2(0.25, 0.3333));
+        }
+        diffuseColor *= texture2D(map, zFuv);`)
+      .replace("#include <emissivemap_fragment>", "totalEmissiveRadiance *= texture2D(emissiveMap, zFuv).rgb;");
+  };
   const mesh = new THREE.InstancedMesh(geo, material, B.n);
   mesh.castShadow = true;
   mesh.receiveShadow = true;
@@ -373,9 +435,9 @@ function buildBuildings(): { mesh: THREE.InstancedMesh; material: THREE.MeshStan
     dummy.scale.set(B.w[i] * 0.985, hU + SINK, B.d[i] * 0.985);
     dummy.updateMatrix();
     mesh.setMatrixAt(i, dummy.matrix);
-    col.set(BUILDING_COLORS[B.variant[i] % BUILDING_COLORS.length]);
-    const j = 0.92 + ((i * 2654435761) % 1000) / 1000 * 0.14;
-    col.multiplyScalar(j);
+    // subtle near-white tint jitter so the atlas stays in charge of colour
+    const j = 0.93 + ((i * 2654435761) % 1000) / 1000 * 0.11;
+    col.setRGB(j, j * (0.985 + ((i * 97) % 30) / 1000), j * 0.985);
     mesh.setColorAt(i, col);
   }
   mesh.instanceMatrix.needsUpdate = true;
