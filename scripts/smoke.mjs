@@ -29,9 +29,9 @@ await p.screenshot({ path: "shots/1-walk.png" });
 const before = await p.evaluate(() => ({ ...window.__game.pos }));
 await p.keyboard.down("KeyW");
 await p.waitForTimeout(10000);
-const poseA = await p.evaluate(() => window.__game.player.root.getObjectByName("thigh.L")?.quaternion.toArray());
+const poseA = await p.evaluate(() => (window.__game.player.root.getObjectByName("thighL") ?? window.__game.player.root.getObjectByName("thigh.L"))?.quaternion.toArray());
 await p.waitForTimeout(300);
-const poseB = await p.evaluate(() => window.__game.player.root.getObjectByName("thigh.L")?.quaternion.toArray());
+const poseB = await p.evaluate(() => (window.__game.player.root.getObjectByName("thighL") ?? window.__game.player.root.getObjectByName("thigh.L"))?.quaternion.toArray());
 await p.keyboard.up("KeyW");
 if (!poseA || !poseB || poseA.every((v, i) => Math.abs(v - poseB[i]) < 0.0001)) errors.push("human walk clip did not animate");
 const s = await p.evaluate(() => {
