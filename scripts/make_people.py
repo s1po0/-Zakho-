@@ -56,7 +56,7 @@ def finish(ob, bone, color, material, parts):
     parts.append(ob)
 
 
-def ellipsoid(name, loc, scale, color, bone, material, parts, direction=None, segments=20, rings=12):
+def ellipsoid(name, loc, scale, color, bone, material, parts, direction=None, segments=16, rings=10):
     bpy.ops.mesh.primitive_uv_sphere_add(segments=segments, ring_count=rings, radius=1, location=loc)
     ob = bpy.context.object
     ob.name = name

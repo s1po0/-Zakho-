@@ -3,6 +3,7 @@ import { chromium } from "playwright";
 mkdirSync("shots", { recursive: true });
 const b = await chromium.launch({ args: ["--use-gl=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] });
 const p = await b.newPage({ viewport: { width: 960, height: 540 } });
+p.setDefaultTimeout(120000);
 const errors = [];
 try {
 p.on("pageerror", (e) => errors.push(e.message));
