@@ -1,7 +1,9 @@
 /**
- * Camera motion blur. The scene goes into an off-screen target with depth; each pixel is then
+ * Screen-space post effects: camera motion blur and god rays. The scene goes into an off-screen target with depth; each pixel is then
  * reprojected into the previous frame's camera and smeared along that path. The player's own
- * car (anything close to the camera) stays sharp. At low speed the pass is skipped entirely.
+ * car (anything close to the camera) stays sharp. God rays are
+ * light scattered from the sky around the sun, blocked by whatever stands in front of it.
+ * With neither effect active the pass is skipped entirely.
  */
 import * as THREE from "three";
 
@@ -9,7 +11,8 @@ const fragment = /* glsl */ `
 uniform sampler2D tColor, tDepth;
 uniform mat4 invViewProj, prevViewProj;
 uniform vec3 eye;
-uniform float strength;
+uniform float strength, rays, aspect;
+uniform vec2 sunUv;
 varying vec2 vUv;
 
 vec3 worldAt(vec2 uv, float depth) {
@@ -35,17 +38,30 @@ void main() {
   if (depth < 1.0) {
     #include <tonemapping_fragment>
   }
+  // god rays: march towards the sun and count how much open sky is in the way
+  if (rays > 0.0) {
+    vec2 uv = vUv, stepUv = (sunUv - vUv) / 40.0;
+    float light = 0.0, weight = 1.0;
+    for (int i = 0; i < 40; i++) {
+      uv += stepUv;
+      float near = max(0.0, 1.0 - length((uv - sunUv) * vec2(aspect, 1.0)) / 0.32);
+      if (uv.x > 0.0 && uv.x < 1.0 && uv.y > 0.0 && uv.y < 1.0 && texture2D(tDepth, uv).x >= 1.0) light += near * near * weight;
+      weight *= 0.96;
+    }
+    float disc = depth < 1.0 ? 0.0 : smoothstep(0.035, 0.025, length((vUv - sunUv) * vec2(aspect, 1.0)));
+    gl_FragColor.rgb += vec3(1.0, 0.75, 0.42) * (light * 0.028 + disc) * rays;
+  }
   #include <colorspace_fragment>
 }`;
 
-export class MotionBlur {
+export class PostEffects {
   private target: THREE.WebGLRenderTarget;
   private quad: THREE.Mesh;
   private ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   private viewProj = new THREE.Matrix4();
   private material = new THREE.ShaderMaterial({
     uniforms: {
-      tColor: { value: null }, tDepth: { value: null }, strength: { value: 0 }, eye: { value: new THREE.Vector3() },
+      tColor: { value: null }, tDepth: { value: null }, strength: { value: 0 }, rays: { value: 0 }, aspect: { value: 1 }, sunUv: { value: new THREE.Vector2() }, eye: { value: new THREE.Vector3() },
       invViewProj: { value: new THREE.Matrix4() }, prevViewProj: { value: new THREE.Matrix4() },
     },
     vertexShader: "varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }",
@@ -63,12 +79,19 @@ export class MotionBlur {
   }
 
   /** `amount` 0..1; the blur length is normalised to a 1/60 s frame. */
-  render(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera, amount: number, dt: number) {
+  render(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera, amount: number, dt: number, sunDir: THREE.Vector3, day: number) {
     const u = this.material.uniforms;
     camera.updateMatrixWorld();
     u.prevViewProj.value.copy(this.viewProj);
     this.viewProj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-    if (amount <= 0) return renderer.render(scene, camera);
+    // fade the rays out as the sun leaves the view
+    const sun = sunDir.clone().multiplyScalar(1000).add(camera.position).project(camera);
+    const ahead = camera.getWorldDirection(new THREE.Vector3()).dot(sunDir);
+    const rays = ahead > 0.2 ? day * Math.min(1, (ahead - 0.2) * 3) * Math.max(0, 1 - Math.max(0, Math.max(Math.abs(sun.x), Math.abs(sun.y)) - 1) * 2) : 0;
+    if (amount <= 0 && rays <= 0) return renderer.render(scene, camera);
+    u.rays.value = rays;
+    u.sunUv.value.set(sun.x * 0.5 + 0.5, sun.y * 0.5 + 0.5);
+    u.aspect.value = camera.aspect;
     u.invViewProj.value.copy(this.viewProj).invert();
     u.eye.value.copy(camera.position);
     u.strength.value = amount * Math.min(2, 1 / 60 / Math.max(dt, 1e-3)) * 2.5;

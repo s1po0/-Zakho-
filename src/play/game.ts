@@ -9,7 +9,7 @@ import { Sound } from "./sound";
 import { skyEnvironment } from "./sky";
 import { Water } from "./water";
 import { Police } from "./police";
-import { MotionBlur } from "./post";
+import { PostEffects } from "./post";
 import { BAZAAR, BRIDGE_VIEW } from "./landmarks";
 import { World, groundAt, nearestRoad, collide, inWater, insideBuilding, waterLevel } from "./world";
 
@@ -29,7 +29,7 @@ export class Game {
   cars: Car[] = [];
   life: Life;
   private water!: Water;
-  private blur!: MotionBlur;
+  private post!: PostEffects;
   private dt = 1 / 60;
   private actors = new Instancer(this.scene);
   job: Delivery;
@@ -39,6 +39,8 @@ export class Game {
   paused = true;
   /** 0..24, one game day lasts 8 minutes. */
   hour = 10;
+  sunDir = new THREE.Vector3(0, 1, 0);
+  private day = 1;
   private hemi = new THREE.HemisphereLight(0xdce9f0, 0x7a6a50, 0.6);
   driving: Car | null = null;
   private player = makePerson(0x2f7d7a);
@@ -68,7 +70,7 @@ export class Game {
     this.scene.add(this.hemi, this.sun, this.sun.target);
 
     this.water = new Water(mobile ? 0.3 : 0.5);
-    this.blur = new MotionBlur(mobile ? 0 : 4);
+    this.post = new PostEffects(mobile ? 0 : 4);
     this.world = new World(radius, this.water.material);
     const sx = META.delal.x, sz = -META.delal.y + 80;
     const road = nearestRoad(sx, sz);
@@ -204,6 +206,7 @@ export class Game {
     const a = ((this.hour - 6) / 24) * Math.PI * 2;
     this.sun.position.set(this.pos.x - Math.cos(a) * 140, this.y + Math.max(20, Math.sin(a) * 160), this.pos.z + 60);
     this.sun.target.position.set(this.pos.x, this.y, this.pos.z);
+    this.sunDir.subVectors(this.sun.position, this.sun.target.position).normalize();
     this.draw();
     this.onFrame();
     this.raf = requestAnimationFrame(this.frame);
@@ -214,7 +217,7 @@ export class Game {
     this.water.render(this.renderer, this.scene, this.camera, waterLevel(this.pos.x, this.pos.z), this.last / 1000);
     // blur builds up between 30 and 100 km/h
     const amount = this.paused ? 0 : Math.max(0, Math.min(1, (Math.abs(this.driving?.speed ?? 0) - 8) / 20));
-    this.blur.render(this.renderer, this.scene, this.camera, amount, this.dt);
+    this.post.render(this.renderer, this.scene, this.camera, amount, this.dt, this.sunDir, this.day);
   }
 
   private sky(dt: number) {
@@ -225,6 +228,7 @@ export class Game {
     this.sun.intensity = 0.1 + 2.1 * day;
     this.hemi.intensity = 0.35 + 0.25 * day;
     this.scene.environmentIntensity = 0.12 + 0.88 * day;
+    this.day = day;
     this.world.night(1 - day);
   }
 
@@ -247,7 +251,7 @@ export class Game {
     cancelAnimationFrame(this.raf);
     this.sound.dispose();
     this.water.dispose();
-    this.blur.dispose();
+    this.post.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();
   }
