@@ -17,7 +17,7 @@ await p.waitForTimeout(2000);
 await p.screenshot({ path: "shots/1-walk.png" });
 const before = await p.evaluate(() => ({ ...window.__game.pos }));
 await p.keyboard.down("KeyW");
-await p.waitForTimeout(6000);
+await p.waitForTimeout(10000);
 await p.keyboard.up("KeyW");
 const s = await p.evaluate(() => {
   const g = window.__game;
