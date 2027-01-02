@@ -1,10 +1,10 @@
 /** Pedestrians and traffic that follow the real street segments around the player. */
-import { roadsAround, groundAt, type Seg } from "./world";
+import { nearestSeg, roadsAround, groundAt, type Seg } from "./world";
 import { Car } from "./car";
 import { makePerson } from "./people";
 import type { Instancer } from "./instancer";
 
-interface Agent { seg: Seg; t: number; dir: 1 | -1 }
+export interface Agent { seg: Seg; t: number; dir: 1 | -1 }
 type Walker = Agent & { rig: ReturnType<typeof makePerson>; speed: number; phase: number; flee: number; x: number; z: number };
 type Driver = Agent & { car: Car; speed: number };
 
@@ -13,7 +13,7 @@ const pick = <T>(a: T[]) => a[Math.floor(Math.random() * a.length)];
 const len = (s: Seg) => Math.hypot(s.bx - s.ax, s.bz - s.az) || 1;
 
 /** Advance along the road, continuing onto a connected segment at each end. */
-function advance(a: Agent, dist: number) {
+export function advance(a: Agent, dist: number, cost?: (x: number, z: number) => number) {
   a.t += (dist / len(a.seg)) * a.dir;
   for (let guard = 0; guard < 4 && (a.t > 1 || a.t < 0); guard++) {
     const s = a.seg;
@@ -25,7 +25,9 @@ function advance(a: Agent, dist: number) {
       return [];
     });
     if (next.length) {
-      const n = pick(next);
+      // chasers take the branch whose far end is cheapest
+      const gap = (o: (typeof next)[number]) => cost!(o.dir > 0 ? o.seg.bx : o.seg.ax, o.dir > 0 ? o.seg.bz : o.seg.az);
+      const n = cost ? next.reduce((best, o) => (gap(o) < gap(best) ? o : best)) : pick(next);
       a.seg = n.seg; a.dir = n.dir; a.t = n.dir > 0 ? 0 : 1;
     } else {
       a.dir = a.dir > 0 ? -1 : 1;
@@ -35,12 +37,12 @@ function advance(a: Agent, dist: number) {
 }
 
 /** Point beside the road, `side` metres to the traveller's right. */
-function place(a: Agent, side: number) {
+export function place(a: Agent, side: number) {
   const s = a.seg, h = Math.atan2(s.bx - s.ax, s.bz - s.az) + (a.dir > 0 ? 0 : Math.PI);
   return { x: s.ax + (s.bx - s.ax) * a.t - Math.cos(h) * side, z: s.az + (s.bz - s.az) * a.t + Math.sin(h) * side, h };
 }
 
-function spawn(x: number, z: number, min: number, minWidth = 0): Agent | null {
+export function spawn(x: number, z: number, min: number, minWidth = 0): Agent | null {
   for (let i = 0; i < 12; i++) {
     const ang = Math.random() * Math.PI * 2, r = min + Math.random() * 110;
     const segs = roadsAround(x + Math.cos(ang) * r, z + Math.sin(ang) * r).filter((s) => s.w >= minWidth);
@@ -51,6 +53,14 @@ function spawn(x: number, z: number, min: number, minWidth = 0): Agent | null {
   }
   return null;
 }
+
+/** The closest street to a point, as an agent heading roughly the same way. */
+spawn.nearest = (x: number, z: number, heading: number): Agent | null => {
+  const found = nearestSeg(x, z);
+  if (!found) return null;
+  const { seg, t } = found;
+  return { seg, t, dir: Math.cos(Math.atan2(seg.bx - seg.ax, seg.bz - seg.az) - heading) >= 0 ? 1 : -1 };
+};
 
 export class Life {
   walkers: Walker[] = [];

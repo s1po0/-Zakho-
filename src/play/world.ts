@@ -53,6 +53,14 @@ export function nearestRoad(x: number, z: number) {
   }
   return best;
 }
+export function nearestSeg(x: number, z: number) {
+  let best: { seg: Seg; t: number } | null = null, d = Infinity;
+  for (const s of near(x, z, (c) => c.segs)) {
+    const r = segDist(s, x, z);
+    if (r.d < d) { d = r.d; best = { seg: s, t: Math.hypot(r.x - s.ax, r.z - s.az) / (Math.hypot(s.bx - s.ax, s.bz - s.az) || 1) }; }
+  }
+  return best;
+}
 export const onRoad = (x: number, z: number) => near(x, z, (c) => c.segs).some((s) => segDist(s, x, z).d < s.w / 2 + 1);
 export const groundAt = (x: number, z: number) => bridgeY(x, z) ?? (onRoad(x, z) ? deckY(x, z) + 0.15 : terrainY(x, z));
 /** Deep water blocks movement unless a road (bridge) crosses it. */

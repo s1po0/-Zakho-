@@ -32,6 +32,11 @@ export class Delivery {
     this.beacon.position.set(goal.x, groundAt(goal.x, goal.z), goal.z);
   }
 
+  fine(amount: number) {
+    this.money = Math.max(0, this.money - amount);
+    try { localStorage.setItem(SAVE, String(this.money)); } catch { /* storage unavailable */ }
+  }
+
   private say(text: string) {
     this.message = text;
     this.msgTime = 4;

@@ -8,6 +8,7 @@ import { Delivery } from "./mission";
 import { Sound } from "./sound";
 import { skyEnvironment } from "./sky";
 import { Water } from "./water";
+import { Police } from "./police";
 import { BAZAAR, BRIDGE_VIEW } from "./landmarks";
 import { World, groundAt, nearestRoad, collide, inWater, insideBuilding, waterLevel } from "./world";
 
@@ -29,6 +30,8 @@ export class Game {
   private water!: Water;
   private actors = new Instancer(this.scene);
   job: Delivery;
+  police: Police;
+  private siren = 0;
   sound = new Sound();
   paused = true;
   /** 0..24, one game day lasts 8 minutes. */
@@ -80,6 +83,7 @@ export class Game {
       this.actors.add(car.root);
     });
     this.life = new Life(this.actors, mobile ? 24 : 40, mobile ? 7 : 12);
+    this.police = new Police(this.scene, this.actors, () => this.job.fine(2000));
     this.job = new Delivery(this.scene, this.pos.x, this.pos.z);
     this.raf = requestAnimationFrame(this.frame);
   }
@@ -180,6 +184,14 @@ export class Game {
     if (this.job.money > paid) this.sound.beep(660, 1320, 0.35);
     this.sky(dt);
     this.life.update(dt, this.pos.x, this.pos.z, car);
+    // running people over or ramming traffic brings the police
+    if (car && Math.abs(car.speed) > 5) {
+      const hit = (x: number, z: number, r: number) => Math.hypot(x - car.x, z - car.z) < r;
+      if (this.life.walkers.some((w) => hit(w.x, w.z, 1.8))) { if (!this.police.level) this.police.alarm(1); }
+      else if (Math.abs(car.speed) > 10 && this.life.drivers.some((d) => hit(d.car.x, d.car.z, 2.8))) this.police.alarm(2);
+    }
+    this.police.update(dt, this.pos);
+    if (this.police.level && (this.siren -= dt) <= 0) { this.siren = 0.9; this.sound.beep(650, 950, 0.45); }
     this.player.root.position.set(this.pos.x, this.y, this.pos.z);
     this.player.root.rotation.y = this.heading;
     this.updateCamera(car ? 9 : 5.5, car ? 2.4 : 1.6);

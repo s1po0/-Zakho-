@@ -25,7 +25,7 @@ export default function Play() {
       if (++n % 3 === 0 && map.current) drawMinimap(map.current, g);
       if (n % 15 === 0 && jobLine.current) {
         const j = g.job, d = Math.round(Math.hypot(j.target.x - g.pos.x, j.target.z - g.pos.z));
-        jobLine.current.textContent = j.message || `📦 گەیاندن: ${d} م · ${Math.max(0, Math.ceil(j.time))} چرکە · ${j.money} دینار`;
+        jobLine.current.textContent = g.police.message || j.message || `📦 گەیاندن: ${d} م · ${Math.max(0, Math.ceil(j.time))} چرکە · ${j.money} دینار`;
       }
       if (n % 15 === 0 && info.current) info.current.textContent = g.driving
         ? `${Math.round(Math.abs(g.driving.speed) * 3.6)} km/h · F: دابەزین · FPS ${Math.round(g.fps)}`
