@@ -128,8 +128,8 @@ function windowTexture() {
 
 const trunkGeo = new THREE.CylinderGeometry(0.18, 0.28, 3, 6).translate(0, 1.5, 0);
 const crownGeo = new THREE.IcosahedronGeometry(2, 0).scale(1, 1.4, 1).translate(0, 4.6, 0);
-const trunkMat = new THREE.MeshLambertMaterial({ color: "#6e533a" });
-const crownMat = new THREE.MeshLambertMaterial({ color: "#5b7d3c", flatShading: true });
+const trunkMat = new THREE.MeshStandardMaterial({ color: "#6e533a" });
+const crownMat = new THREE.MeshStandardMaterial({ color: "#5b7d3c", flatShading: true });
 
 /** Street trees: beside roads and along the river, never on a road or inside a house. */
 function trees(data: Cell | undefined) {
@@ -181,7 +181,7 @@ function grainTexture() {
 }
 
 const tankGeo = new THREE.CylinderGeometry(0.7, 0.7, 1.3, 8).translate(0, 0.65, 0);
-const tankMat = new THREE.MeshLambertMaterial({ color: "#d9dde0" });
+const tankMat = new THREE.MeshStandardMaterial({ color: "#d9dde0" });
 
 /** Water tanks on the flat roofs. */
 function tanks(data: Cell | undefined) {
@@ -246,9 +246,9 @@ class Soup {
 export class World {
   group = new THREE.Group();
   private loaded = new Map<string, THREE.Group>();
-  private wallMat = new THREE.MeshLambertMaterial({ vertexColors: true, map: windowTexture(), emissiveMap: glowTexture(), emissive: "#ffb45e", emissiveIntensity: 0, side: THREE.DoubleSide });
-  private groundMat = new THREE.MeshLambertMaterial({ vertexColors: true, map: grainTexture(), side: THREE.DoubleSide });
-  private flatMat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+  private wallMat = new THREE.MeshStandardMaterial({ vertexColors: true, map: windowTexture(), emissiveMap: glowTexture(), emissive: "#ffb45e", emissiveIntensity: 0, side: THREE.DoubleSide });
+  private groundMat = new THREE.MeshStandardMaterial({ vertexColors: true, map: grainTexture(), side: THREE.DoubleSide });
+  private flatMat = new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide });
   constructor(private radius: number) {
     index();
     this.group.add(buildBridge());

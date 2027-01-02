@@ -53,7 +53,7 @@ export function buildBridge() {
     shape.holes.push(hole);
   }
   const geo = new THREE.ExtrudeGeometry(shape, { depth: WIDE, bevelEnabled: false }).translate(0, 0, -WIDE / 2);
-  const mesh = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: "#b9a27e" }));
+  const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: "#b9a27e" }));
   mesh.position.set(bridge.x, bridge.base, bridge.z);
   mesh.rotation.y = Math.atan2(-bridge.uz, bridge.ux);
   mesh.castShadow = mesh.receiveShadow = true;
@@ -69,9 +69,9 @@ const body = new THREE.BoxGeometry(5, 3.2, 3).translate(0, 1.6, 0);
 const door = new THREE.PlaneGeometry(2.2, 2.3).translate(0, 1.15, 1.52);
 const awning = new THREE.BoxGeometry(5.2, 0.15, 1.4).translate(0, 2.55, 2.1);
 const board = new THREE.PlaneGeometry(4.6, 0.7).translate(0, 3.0, 1.55);
-const wallMat = new THREE.MeshLambertMaterial({ color: "#e0cfae" });
-const doorMat = new THREE.MeshLambertMaterial({ color: "#3b2c22" });
-const awnMat = new THREE.MeshLambertMaterial();
+const wallMat = new THREE.MeshStandardMaterial({ color: "#e0cfae" });
+const doorMat = new THREE.MeshStandardMaterial({ color: "#3b2c22" });
+const awnMat = new THREE.MeshStandardMaterial();
 let signs: THREE.Material | null = null;
 
 /** All shop signs in one texture, one row per name. */

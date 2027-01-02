@@ -6,6 +6,7 @@ import { makePerson } from "./people";
 import { Life } from "./life";
 import { Delivery } from "./mission";
 import { Sound } from "./sound";
+import { skyEnvironment } from "./sky";
 import { BAZAAR, BRIDGE_VIEW } from "./landmarks";
 import { World, groundAt, nearestRoad, collide, inWater, insideBuilding } from "./world";
 
@@ -30,7 +31,7 @@ export class Game {
   paused = true;
   /** 0..24, one game day lasts 8 minutes. */
   hour = 10;
-  private hemi = new THREE.HemisphereLight(0xdce9f0, 0x7a6a50, 1.5);
+  private hemi = new THREE.HemisphereLight(0xdce9f0, 0x7a6a50, 0.6);
   driving: Car | null = null;
   private player = makePerson(0x2f7d7a);
   private sun = new THREE.DirectionalLight(0xfff0d8, 2.2);
@@ -55,6 +56,7 @@ export class Game {
     this.sun.shadow.mapSize.set(2048, 2048);
     Object.assign(this.sun.shadow.camera, { left: -80, right: 80, top: 80, bottom: -80, near: 1, far: 400 });
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.scene.environment = skyEnvironment(this.renderer).texture;
     this.scene.add(this.hemi, this.sun, this.sun.target);
 
     this.world = new World(radius);
@@ -198,7 +200,8 @@ export class Game {
     const bg = (this.scene.background as THREE.Color).set("#101a30").lerp(new THREE.Color("#a9cbe0"), day);
     this.scene.fog!.color.copy(bg);
     this.sun.intensity = 0.1 + 2.1 * day;
-    this.hemi.intensity = 0.45 + 1.05 * day;
+    this.hemi.intensity = 0.35 + 0.25 * day;
+    this.scene.environmentIntensity = 0.12 + 0.88 * day;
     this.world.night(1 - day);
   }
 

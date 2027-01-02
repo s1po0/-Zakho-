@@ -18,7 +18,7 @@ export function part(geo: THREE.BufferGeometry, color: number) {
 export class Instancer {
   private batches = new Map<THREE.BufferGeometry, Batch>();
   private roots: THREE.Object3D[] = [];
-  private mat = new THREE.MeshLambertMaterial();
+  private mat = new THREE.MeshStandardMaterial({ roughness: 0.55 });
   constructor(private scene: THREE.Scene) {}
 
   add(root: THREE.Object3D) {
