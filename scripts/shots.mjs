@@ -41,7 +41,8 @@ try {
 
   note("game");
   await p.evaluate(() => window.__zakho.startGame(() => {}));
-  await p.getByText("دەست پێ بکە").click();
+  // the app UI shows a start screen; the harness may bypass it (no React mode)
+  await p.locator("text=دەست پێ بکە").first().click({ timeout: 4000 }).catch(() => {});
   await p.waitForFunction(() => window.__zakhoGame?.modelsReady, null, { timeout: 40000 });
   await p.waitForTimeout(2500);
   // hide the atlas overlay so the WebGL game layer is the only thing on screen
