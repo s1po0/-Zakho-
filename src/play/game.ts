@@ -9,6 +9,7 @@ import { Sound } from "./sound";
 import { skyEnvironment } from "./sky";
 import { Water } from "./water";
 import { Police } from "./police";
+import { MotionBlur } from "./post";
 import { BAZAAR, BRIDGE_VIEW } from "./landmarks";
 import { World, groundAt, nearestRoad, collide, inWater, insideBuilding, waterLevel } from "./world";
 
@@ -28,6 +29,8 @@ export class Game {
   cars: Car[] = [];
   life: Life;
   private water!: Water;
+  private blur!: MotionBlur;
+  private dt = 1 / 60;
   private actors = new Instancer(this.scene);
   job: Delivery;
   police: Police;
@@ -65,6 +68,7 @@ export class Game {
     this.scene.add(this.hemi, this.sun, this.sun.target);
 
     this.water = new Water(mobile ? 0.3 : 0.5);
+    this.blur = new MotionBlur(mobile ? 0 : 4);
     this.world = new World(radius, this.water.material);
     const sx = META.delal.x, sz = -META.delal.y + 80;
     const road = nearestRoad(sx, sz);
@@ -138,6 +142,7 @@ export class Game {
   private frame = (now: number) => {
     const dt = Math.min(0.05, (now - this.last) / 1000);
     this.last = now;
+    this.dt = dt;
     this.fps += (1 / Math.max(dt, 0.001) - this.fps) * 0.05;
     const { x: ix, y: iy, run } = this.input;
     const len = Math.min(1, Math.hypot(ix, iy));
@@ -207,7 +212,9 @@ export class Game {
   private draw() {
     this.actors.sync();
     this.water.render(this.renderer, this.scene, this.camera, waterLevel(this.pos.x, this.pos.z), this.last / 1000);
-    this.renderer.render(this.scene, this.camera);
+    // blur builds up between 30 and 100 km/h
+    const amount = this.paused ? 0 : Math.max(0, Math.min(1, (Math.abs(this.driving?.speed ?? 0) - 8) / 20));
+    this.blur.render(this.renderer, this.scene, this.camera, amount, this.dt);
   }
 
   private sky(dt: number) {
@@ -240,6 +247,7 @@ export class Game {
     cancelAnimationFrame(this.raf);
     this.sound.dispose();
     this.water.dispose();
+    this.blur.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();
   }
