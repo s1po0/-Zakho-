@@ -10,6 +10,13 @@ await p.goto(`file://${process.cwd()}/dist/index.html#play`);
 await p.waitForFunction(() => window.__game, null, { timeout: 90000 });
 // Do not take the #play screenshots until the embedded Blender palm is ready.
 await p.waitForFunction(() => window.__game?.world?.palmLoaded === true, null, { timeout: 30000 });
+const human = await p.evaluate(() => {
+  const root = window.__game.player.root;
+  let skins = 0, bones = 0;
+  root.traverse((o) => { if (o.isSkinnedMesh) skins++; if (o.isBone) bones++; });
+  return { clips: root.userData.clipNames ?? [], skins, bones };
+});
+if (!["idle", "walk", "sprint"].every((name) => human.clips.includes(name)) || human.skins < 1 || human.bones < 10) errors.push("Kurdish human rig or clips missing");
 await p.waitForTimeout(8000);
 await p.screenshot({ path: "shots/0-start.png" });
 await p.getByText("دەست پێ بکە").click();
@@ -19,6 +26,10 @@ const before = await p.evaluate(() => ({ ...window.__game.pos }));
 await p.keyboard.down("KeyW");
 await p.waitForTimeout(10000);
 await p.keyboard.up("KeyW");
+const poseA = await p.evaluate(() => window.__game.player.root.getObjectByName("thigh.L")?.quaternion.toArray());
+await p.waitForTimeout(300);
+const poseB = await p.evaluate(() => window.__game.player.root.getObjectByName("thigh.L")?.quaternion.toArray());
+if (!poseA || !poseB || poseA.every((v, i) => Math.abs(v - poseB[i]) < 0.0001)) errors.push("human walk clip did not animate");
 const s = await p.evaluate(() => {
   const g = window.__game;
   const pos = { ...g.pos };
@@ -61,7 +72,7 @@ await view("5-bazaar", () => window.__game.goTo("bazaar"));
 await view("6-night", () => { window.__game.hour = 21; });
 console.log(`::notice title=job::money=${money}`);
 const moved = Math.hypot(s.pos.x - before.x, s.pos.z - before.z);
-console.log(`::notice title=smoke::moved=${moved.toFixed(1)}m cars=${s.cars} people=${await p.evaluate(() => window.__game.life.walkers.length)} driving=${s.driving} wheels=${s.wheels} calls=${s.calls} tris=${s.tris}`);
+console.log(`::notice title=smoke::moved=${moved.toFixed(1)}m cars=${s.cars} people=${await p.evaluate(() => window.__game.life.walkers.length)} driving=${s.driving} wheels=${s.wheels} humanSkins=${human.skins} humanBones=${human.bones} clips=${human.clips.join(",")} calls=${s.calls} tris=${s.tris}`);
 for (const e of errors.slice(0, 5)) console.log(`::error::${e}`);
 await b.close();
 if (errors.length || moved < 0.5 || !s.driving || s.wheels < 4) process.exit(1);

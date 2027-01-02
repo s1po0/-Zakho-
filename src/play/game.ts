@@ -47,7 +47,7 @@ export class Game {
   private day = 1;
   private hemi = new THREE.HemisphereLight(0xdce9f0, 0x7a6a50, 0.6);
   driving: Car | null = null;
-  private player = makePerson(0, "boy-with-a-cap");
+  private player = makePerson(0, "kurdish-boy");
   private sun = new THREE.DirectionalLight(0xfff0d8, 2.2);
   private phase = 0;
   private y = 0;
