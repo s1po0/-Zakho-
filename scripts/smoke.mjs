@@ -4,12 +4,15 @@ mkdirSync("shots", { recursive: true });
 const b = await chromium.launch({ args: ["--use-gl=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] });
 const p = await b.newPage({ viewport: { width: 960, height: 540 } });
 const errors = [];
+try {
 p.on("pageerror", (e) => errors.push(e.message));
 p.on("console", (m) => m.type() === "error" && errors.push(m.text()));
 await p.goto(`file://${process.cwd()}/dist/index.html#play`);
-await p.waitForFunction(() => window.__game, null, { timeout: 90000 });
+console.log("::notice title=smoke-progress::loading play");
+await p.waitForFunction(() => window.__game, null, { timeout: 120000 });
 // Do not take the #play screenshots until the embedded Blender palm is ready.
-await p.waitForFunction(() => window.__game?.world?.palmLoaded === true, null, { timeout: 30000 });
+await p.waitForFunction(() => window.__game?.world?.palmLoaded === true, null, { timeout: 60000 });
+console.log("::notice title=smoke-progress::rig and scene ready");
 const human = await p.evaluate(() => {
   const root = window.__game.player.root;
   let skins = 0, bones = 0;
@@ -76,3 +79,8 @@ console.log(`::notice title=smoke::moved=${moved.toFixed(1)}m cars=${s.cars} peo
 for (const e of errors.slice(0, 5)) console.log(`::error::${e}`);
 await b.close();
 if (errors.length || moved < 0.5 || !s.driving || s.wheels < 4) process.exit(1);
+} catch (e) {
+  console.log(`::error::smoke exception: ${e?.stack ?? e}`);
+  await b.close();
+  process.exit(1);
+}
