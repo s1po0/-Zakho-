@@ -6,8 +6,12 @@ import { makePerson } from "./people";
 import { Life } from "./life";
 import { Delivery } from "./mission";
 import { Sound } from "./sound";
+import { skyEnvironment } from "./sky";
+import { Water } from "./water";
+import { Police } from "./police";
+import { PostEffects } from "./post";
 import { BAZAAR, BRIDGE_VIEW } from "./landmarks";
-import { World, groundAt, nearestRoad, collide, inWater, insideBuilding } from "./world";
+import { World, groundAt, nearestRoad, collide, inWater, insideBuilding, waterLevel } from "./world";
 
 export interface Input { x: number; y: number; run: boolean }
 
@@ -20,19 +24,30 @@ export class Game {
   pos = { x: 0, z: 0 };
   heading = 0;
   yaw = 0;
-  pitch = 0.28;
+  pitch = 0.2;
   fps = 60;
   cars: Car[] = [];
   life: Life;
+  private water!: Water;
+  private post!: PostEffects;
+  private dt = 1 / 60;
   private actors = new Instancer(this.scene);
   job: Delivery;
+  police: Police;
+  private siren = 0;
+  braking = false;
+  private radio = false;
+  private beat = 0;
+  private note = 0;
   sound = new Sound();
   paused = true;
   /** 0..24, one game day lasts 8 minutes. */
   hour = 10;
-  private hemi = new THREE.HemisphereLight(0xdce9f0, 0x7a6a50, 1.5);
+  sunDir = new THREE.Vector3(0, 1, 0);
+  private day = 1;
+  private hemi = new THREE.HemisphereLight(0xdce9f0, 0x7a6a50, 0.6);
   driving: Car | null = null;
-  private player = makePerson(0x2f7d7a);
+  private player = makePerson(0, "boy-with-a-cap");
   private sun = new THREE.DirectionalLight(0xfff0d8, 2.2);
   private phase = 0;
   private y = 0;
@@ -55,9 +70,12 @@ export class Game {
     this.sun.shadow.mapSize.set(2048, 2048);
     Object.assign(this.sun.shadow.camera, { left: -80, right: 80, top: 80, bottom: -80, near: 1, far: 400 });
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.scene.environment = skyEnvironment(this.renderer).texture;
     this.scene.add(this.hemi, this.sun, this.sun.target);
 
-    this.world = new World(radius);
+    this.water = new Water(mobile ? 0.3 : 0.5);
+    this.post = new PostEffects(mobile ? 0 : 4);
+    this.world = new World(radius, this.water.material);
     const sx = META.delal.x, sz = -META.delal.y + 80;
     const road = nearestRoad(sx, sz);
     this.pos = road ? { x: road.x, z: road.z } : { x: sx, z: sz };
@@ -75,6 +93,7 @@ export class Game {
       this.actors.add(car.root);
     });
     this.life = new Life(this.actors, mobile ? 24 : 40, mobile ? 7 : 12);
+    this.police = new Police(this.scene, this.actors, () => this.job.fine(2000));
     this.job = new Delivery(this.scene, this.pos.x, this.pos.z);
     this.raf = requestAnimationFrame(this.frame);
   }
@@ -122,6 +141,17 @@ export class Game {
     this.yaw -= dx * 0.005;
     this.pitch = Math.max(0.05, Math.min(1.1, this.pitch + dy * 0.004));
   }
+  horn() { if (this.driving) this.sound.beep(330, 320, 0.4); }
+  toggleRadio() {
+    this.radio = !this.radio;
+    this.job.say(this.radio ? "📻 ڕادیۆ کرایەوە" : "📻 ڕادیۆ وەستا");
+  }
+  /** Greet whoever is standing close. */
+  talk() {
+    if (this.driving || !this.life.walkers.some((w) => Math.hypot(w.x - this.pos.x, w.z - this.pos.z) < 3)) return;
+    const lines = ["سڵاو! بەخێربێی بۆ زاخۆ", "پردی دەلال زۆر جوانە، بڕۆ بیبینە", "چۆنی برا؟ کارەکان باشن؟", "کەبابی بازاڕ تاقی بکەوە"];
+    this.job.say("💬 " + lines[Math.floor(Math.random() * lines.length)]);
+  }
   jump() {
     if (this.vy === 0) { this.vy = 4.5; this.sound.beep(220, 420, 0.12); }
   }
@@ -129,12 +159,13 @@ export class Game {
   private frame = (now: number) => {
     const dt = Math.min(0.05, (now - this.last) / 1000);
     this.last = now;
+    this.dt = dt;
     this.fps += (1 / Math.max(dt, 0.001) - this.fps) * 0.05;
     const { x: ix, y: iy, run } = this.input;
     const len = Math.min(1, Math.hypot(ix, iy));
     if (this.paused) {
       this.sound.drive(null);
-      this.updateCamera(5.5, 1.6);
+      this.updateCamera(3.8, 1.6);
       this.draw();
       this.onFrame();
       this.raf = requestAnimationFrame(this.frame);
@@ -150,6 +181,7 @@ export class Game {
     }
     if (car) {
       car.drive(dt, iy, ix);
+      if (this.braking) car.speed *= Math.exp(-4 * dt);
       this.pos = { x: car.x, z: car.z };
       this.y = groundAt(car.x, car.z);
       this.vy = 0;
@@ -175,13 +207,27 @@ export class Game {
     if (this.job.money > paid) this.sound.beep(660, 1320, 0.35);
     this.sky(dt);
     this.life.update(dt, this.pos.x, this.pos.z, car);
+    // running people over or ramming traffic brings the police
+    if (car && Math.abs(car.speed) > 5) {
+      const hit = (x: number, z: number, r: number) => Math.hypot(x - car.x, z - car.z) < r;
+      if (this.life.walkers.some((w) => hit(w.x, w.z, 1.8))) { if (!this.police.level) this.police.alarm(1); }
+      else if (Math.abs(car.speed) > 10 && this.life.drivers.some((d) => hit(d.car.x, d.car.z, 2.8))) this.police.alarm(2);
+    }
+    this.police.update(dt, this.pos);
+    if (this.radio && (this.beat -= dt) <= 0) {
+      this.beat = 0.36;
+      const tune = [392, 440, 494, 440, 392, 330, 392, 294];
+      this.sound.beep(tune[this.note++ % tune.length], undefined, 0.3);
+    }
+    if (this.police.level && (this.siren -= dt) <= 0) { this.siren = 0.9; this.sound.beep(650, 950, 0.45); }
     this.player.root.position.set(this.pos.x, this.y, this.pos.z);
     this.player.root.rotation.y = this.heading;
-    this.updateCamera(car ? 9 : 5.5, car ? 2.4 : 1.6);
+    this.updateCamera(car ? 8 : 3.8, car ? 2.3 : 1.6);
     this.world.update(this.pos.x, this.pos.z);
     const a = ((this.hour - 6) / 24) * Math.PI * 2;
     this.sun.position.set(this.pos.x - Math.cos(a) * 140, this.y + Math.max(20, Math.sin(a) * 160), this.pos.z + 60);
     this.sun.target.position.set(this.pos.x, this.y, this.pos.z);
+    this.sunDir.subVectors(this.sun.position, this.sun.target.position).normalize();
     this.draw();
     this.onFrame();
     this.raf = requestAnimationFrame(this.frame);
@@ -189,7 +235,10 @@ export class Game {
 
   private draw() {
     this.actors.sync();
-    this.renderer.render(this.scene, this.camera);
+    this.water.render(this.renderer, this.scene, this.camera, waterLevel(this.pos.x, this.pos.z), this.last / 1000);
+    // blur builds up between 30 and 100 km/h
+    const amount = this.paused ? 0 : Math.max(0, Math.min(1, (Math.abs(this.driving?.speed ?? 0) - 8) / 20));
+    this.post.render(this.renderer, this.scene, this.camera, amount, this.dt, this.sunDir, this.day);
   }
 
   private sky(dt: number) {
@@ -198,7 +247,9 @@ export class Game {
     const bg = (this.scene.background as THREE.Color).set("#101a30").lerp(new THREE.Color("#a9cbe0"), day);
     this.scene.fog!.color.copy(bg);
     this.sun.intensity = 0.1 + 2.1 * day;
-    this.hemi.intensity = 0.45 + 1.05 * day;
+    this.hemi.intensity = 0.35 + 0.25 * day;
+    this.scene.environmentIntensity = 0.12 + 0.88 * day;
+    this.day = day;
     this.world.night(1 - day);
   }
 
@@ -221,6 +272,8 @@ export class Game {
     cancelAnimationFrame(this.raf);
     this.world.dispose();
     this.sound.dispose();
+    this.water.dispose();
+    this.post.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();
   }

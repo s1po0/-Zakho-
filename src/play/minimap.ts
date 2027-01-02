@@ -34,6 +34,7 @@ export function drawMinimap(canvas: HTMLCanvasElement, g: Game) {
     c.fill();
   };
   for (const car of g.cars) dot(...map(car.x, car.z), 5, "#e8b53a");
+  if (g.police.level) for (const u of g.police.units) dot(...map(u.car.x, u.car.z), 6, "#ff3b3b");
   c.restore();
   // target stays on the rim when it is out of range
   let [tx, ty] = map(g.job.target.x, g.job.target.z);

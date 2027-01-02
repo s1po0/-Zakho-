@@ -5,6 +5,7 @@ import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js
 import { M2U, H_BASE, elevationAtM, riverDistM, getBuildings, getRoads, getRivers } from "../scene/core";
 import { MODEL_B64 } from "../game/modelsData";
 
+import { model } from "./models";
 import { nearBridge, bridgeY, buildBridge, buildShops, BAZAAR, type Shop } from "./landmarks";
 
 export const CHUNK = 250;
@@ -56,10 +57,30 @@ export function nearestRoad(x: number, z: number) {
   }
   return best;
 }
+export function nearestSeg(x: number, z: number) {
+  let best: { seg: Seg; t: number } | null = null, d = Infinity;
+  for (const s of near(x, z, (c) => c.segs)) {
+    const r = segDist(s, x, z);
+    if (r.d < d) { d = r.d; best = { seg: s, t: Math.hypot(r.x - s.ax, r.z - s.az) / (Math.hypot(s.bx - s.ax, s.bz - s.az) || 1) }; }
+  }
+  return best;
+}
 export const onRoad = (x: number, z: number) => near(x, z, (c) => c.segs).some((s) => segDist(s, x, z).d < s.w / 2 + 1);
 export const groundAt = (x: number, z: number) => bridgeY(x, z) ?? (onRoad(x, z) ? deckY(x, z) + 0.15 : terrainY(x, z));
 /** Deep water blocks movement unless a road (bridge) crosses it. */
 export const inWater = (x: number, z: number) => riverDistM(x, -z) < RIVER_W - 2 && !onRoad(x, z) && bridgeY(x, z) === null;
+
+/** Height of the river surface near a point, or null when no water is in range. */
+export function waterLevel(x: number, z: number) {
+  let best = 450, y: number | null = null;
+  for (let i = -2; i <= 2; i++)
+    for (let j = -2; j <= 2; j++)
+      for (const s of cells.get(key(ci(x) + i, ci(z) + j))?.water ?? []) {
+        const d = segDist(s, x, z).d;
+        if (d < best) { best = d; y = deckY(s.ax, s.az) - 1.6; }
+      }
+  return y;
+}
 
 export const roadsAround = (x: number, z: number) => near(x, z, (c) => c.segs);
 
@@ -301,8 +322,8 @@ function loadPalmTemplate(): Promise<PalmTemplate> {
 
 const trunkGeo = new THREE.CylinderGeometry(0.18, 0.28, 3, 6).translate(0, 1.5, 0);
 const crownGeo = new THREE.IcosahedronGeometry(2, 0).scale(1, 1.4, 1).translate(0, 4.6, 0);
-const trunkMat = new THREE.MeshLambertMaterial({ color: "#6e533a" });
-const crownMat = new THREE.MeshLambertMaterial({ color: "#5b7d3c", flatShading: true });
+const trunkMat = new THREE.MeshStandardMaterial({ color: "#6e533a" });
+const crownMat = new THREE.MeshStandardMaterial({ color: "#5b7d3c", flatShading: true });
 
 interface TreeSpot { x: number; z: number; rotation: number; scale: number }
 
@@ -367,6 +388,44 @@ function trees(data: Cell | undefined, palm: PalmTemplate | null) {
   });
 }
 
+/** Street lamps, riverside benches and bazaar stalls, instanced per chunk. */
+function props(data: Cell | undefined) {
+  const spots: Record<string, THREE.Matrix4[]> = { "modern-street-lamp": [], "city-bench": [], "green-market-stall": [] };
+  const o = new THREE.Object3D();
+  const beside = (name: string, s: Seg, off: number, side: number) => {
+    const dx = s.bx - s.ax, dz = s.bz - s.az, l = Math.hypot(dx, dz) || 1;
+    const x = s.ax - (dz / l) * off * side, z = s.az + (dx / l) * off * side;
+    if (onRoad(x, z) || insideBuilding(x, deckY(x, z) + 1, z) || riverDistM(x, -z) < RIVER_W + 2) return;
+    o.position.set(x, terrainY(x, z), z);
+    o.rotation.y = Math.atan2((dz / l) * side, (-dx / l) * side);
+    o.updateMatrix();
+    spots[name].push(o.matrix.clone());
+  };
+  (data?.segs ?? []).forEach((s, i) => {
+    if (i % 8 === 1) beside("modern-street-lamp", s, s.w / 2 + 0.8, i % 16 < 8 ? 1 : -1);
+    if (i % 6 === 3 && s.w <= 10 && Math.hypot(s.ax - BAZAAR.x, s.az - BAZAAR.z) < 220) beside("green-market-stall", s, s.w / 2 + 2, 1);
+  });
+  (data?.water ?? []).forEach((s, i) => { if (i % 5 === 2) beside("city-bench", s, RIVER_W + 9, i % 2 ? 1 : -1); });
+  const size: Record<string, number> = { "modern-street-lamp": 5, "city-bench": 1.1, "green-market-stall": 2.6 };
+  const out: THREE.InstancedMesh[] = [];
+  for (const [name, list] of Object.entries(spots)) {
+    if (!list.length) continue;
+    const { root } = model(name, size[name]);
+    root.updateMatrixWorld(true);
+    root.traverse((n) => {
+      const part = n as THREE.Mesh;
+      if (!part.isMesh) return;
+      const m = new THREE.InstancedMesh(part.geometry, part.material, list.length);
+      const at = new THREE.Matrix4();
+      list.forEach((spot, i) => m.setMatrixAt(i, at.multiplyMatrices(spot, part.matrixWorld)));
+      m.castShadow = true;
+      m.computeBoundingSphere();
+      out.push(m);
+    });
+  }
+  return out;
+}
+
 /** Neutral earth/grass grain; vertex colours still determine the land use. */
 function grainTexture() {
   const c = document.createElement("canvas");
@@ -398,7 +457,7 @@ function grainTexture() {
 const GRAIN = grainTexture();
 
 const tankGeo = new THREE.CylinderGeometry(0.7, 0.7, 1.3, 8).translate(0, 0.65, 0);
-const tankMat = new THREE.MeshLambertMaterial({ color: "#d9dde0" });
+const tankMat = new THREE.MeshStandardMaterial({ color: "#d9dde0" });
 
 /** Water tanks on the flat roofs. */
 function tanks(data: Cell | undefined) {
@@ -459,8 +518,8 @@ export class World {
   private groundMat = new THREE.MeshStandardMaterial({ vertexColors: true, map: GRAIN, roughness: 0.98, metalness: 0, side: THREE.DoubleSide });
   private roadMat = new THREE.MeshStandardMaterial({ vertexColors: true, map: ASPHALT, bumpMap: ASPHALT, bumpScale: 0.06, roughness: 0.96, metalness: 0, side: THREE.DoubleSide });
   private roofMat = new THREE.MeshStandardMaterial({ vertexColors: true, map: ROOF, roughness: 0.96, metalness: 0, side: THREE.DoubleSide });
-  private flatMat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
-  constructor(private radius: number) {
+  private flatMat = new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide });
+  constructor(private radius: number, private waterMat: THREE.Material) {
     index();
     this.group.add(buildBridge());
     void this.loadPalm();
@@ -503,7 +562,7 @@ export class World {
 
   private build(cx: number, cz: number) {
     const g = new THREE.Group();
-    const ground = new Soup(), flat = new Soup(), roads = new Soup(), roofs = new Soup(), walls = new Soup(), c = new THREE.Color();
+    const ground = new Soup(), flat = new Soup(), roads = new Soup(), roofs = new Soup(), water = new Soup(), walls = new Soup(), c = new THREE.Color();
     const N = 25, st = CHUNK / N;
     for (let i = 0; i < N; i++)
       for (let j = 0; j < N; j++) {
@@ -519,7 +578,7 @@ export class World {
       const v = (x: number, z: number) => [x, y(x, z), z];
       soup.quad([v(s.ax + ox, s.az + oz), v(s.bx + ox, s.bz + oz), v(s.bx - ox, s.bz - oz), v(s.ax - ox, s.az - oz)], c.set(color), l / 4, s.w / 4);
     };
-    for (const s of data?.water ?? []) ribbon(s, (x, z) => deckY(x, z) - 1.6, "#2f7f8c", flat);
+    for (const s of data?.water ?? []) ribbon(s, (x, z) => deckY(x, z) - 1.6, "#2f7f8c", water);
     for (const s of data?.segs ?? []) ribbon(s, (x, z) => deckY(x, z) + 0.08 + s.w * 0.005, s.w >= 8 ? "#4a4a4d" : "#6a655f", roads);
     for (const b of data?.boxes ?? []) {
       const co = Math.cos(b.rot), si = Math.sin(b.rot);
@@ -536,7 +595,8 @@ export class World {
     }
     // shops are created once per cell and reused when the chunk reloads
     if (data && !data.shopsBuilt) { data.shopsBuilt = true; shops(data); }
-    g.add(ground.mesh(this.groundMat), flat.mesh(this.flatMat), roads.mesh(this.roadMat), roofs.mesh(this.roofMat), ...trees(data, this.palm), tanks(data), ...buildShops(data?.shops ?? []));
+    if (data?.water.length) g.add(water.mesh(this.waterMat));
+    g.add(ground.mesh(this.groundMat), flat.mesh(this.flatMat), roads.mesh(this.roadMat), roofs.mesh(this.roofMat), ...trees(data, this.palm), ...props(data), tanks(data), ...buildShops(data?.shops ?? []));
     const w = walls.mesh(this.wallMat);
     w.castShadow = true;
     g.add(w);
