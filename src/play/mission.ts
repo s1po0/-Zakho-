@@ -37,7 +37,7 @@ export class Delivery {
     try { localStorage.setItem(SAVE, String(this.money)); } catch { /* storage unavailable */ }
   }
 
-  private say(text: string) {
+  say(text: string) {
     this.message = text;
     this.msgTime = 4;
   }

@@ -41,8 +41,8 @@ export default function Play() {
       g.input.y = k("KeyW", "ArrowUp") - k("KeyS", "ArrowDown");
       g.input.run = !!k("ShiftLeft", "ShiftRight");
     };
-    const down = (e: KeyboardEvent) => { keys.add(e.code); sync(); if (e.code === "Space") g.jump(); if (e.code === "KeyF" && !e.repeat) g.toggleCar(); };
-    const up = (e: KeyboardEvent) => { keys.delete(e.code); sync(); };
+    const down = (e: KeyboardEvent) => { keys.add(e.code); sync(); if (e.code === "Space") { g.jump(); g.braking = true; } if (e.code === "KeyH") g.horn(); if (e.code === "KeyT" && !e.repeat) g.toggleRadio(); if (e.code === "KeyE" && !e.repeat) g.talk(); if (e.code === "KeyF" && !e.repeat) g.toggleCar(); };
+    const up = (e: KeyboardEvent) => { if (e.code === "Space") g.braking = false; keys.delete(e.code); sync(); };
 
     // left half = joystick, right half = look (mouse drags always look)
     const touches = new Map<number, { x: number; y: number; stick: boolean }>();
@@ -103,7 +103,7 @@ export default function Play() {
           <div style={{ background: "#14211d", color: "#fff", borderRadius: 16, padding: "24px 32px", textAlign: "center", maxWidth: "min(420px, 86vw)", lineHeight: 1.9 }}>
             <h1 style={{ margin: 0, fontSize: 28 }}>زاخۆ</h1>
             <p>بە شاردا بگەڕێ، ئۆتۆمبێل لێبخوڕە و کاڵاکان بگەیەنە ستوونی سەوز.</p>
-            <p style={{ fontSize: 13, opacity: 0.8 }}>WASD جووڵە · Shift ڕاکردن · Space باز · F سواربوون · P وەستان</p>
+            <p style={{ fontSize: 13, opacity: 0.8 }}>WASD جووڵە · Shift ڕاکردن · Space باز · F سواربوون · E قسە · H هۆڕن · T ڕادیۆ · P وەستان</p>
             <button style={{ ...btn, position: "static", width: 160, height: 44, background: "#2f7d5a" }} onClick={play}>دەست پێ بکە</button>
             <div><button style={{ background: "none", border: 0, color: "#aaa", marginTop: 10 }} onClick={exit}>گەڕانەوە بۆ نەخشە</button></div>
           </div>

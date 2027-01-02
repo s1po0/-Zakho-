@@ -24,7 +24,7 @@ export class Game {
   pos = { x: 0, z: 0 };
   heading = 0;
   yaw = 0;
-  pitch = 0.28;
+  pitch = 0.2;
   fps = 60;
   cars: Car[] = [];
   life: Life;
@@ -35,6 +35,10 @@ export class Game {
   job: Delivery;
   police: Police;
   private siren = 0;
+  braking = false;
+  private radio = false;
+  private beat = 0;
+  private note = 0;
   sound = new Sound();
   paused = true;
   /** 0..24, one game day lasts 8 minutes. */
@@ -43,7 +47,7 @@ export class Game {
   private day = 1;
   private hemi = new THREE.HemisphereLight(0xdce9f0, 0x7a6a50, 0.6);
   driving: Car | null = null;
-  private player = makePerson(0x2f7d7a);
+  private player = makePerson(0, "boy-with-a-cap");
   private sun = new THREE.DirectionalLight(0xfff0d8, 2.2);
   private phase = 0;
   private y = 0;
@@ -137,6 +141,17 @@ export class Game {
     this.yaw -= dx * 0.005;
     this.pitch = Math.max(0.05, Math.min(1.1, this.pitch + dy * 0.004));
   }
+  horn() { if (this.driving) this.sound.beep(330, 320, 0.4); }
+  toggleRadio() {
+    this.radio = !this.radio;
+    this.job.say(this.radio ? "📻 ڕادیۆ کرایەوە" : "📻 ڕادیۆ وەستا");
+  }
+  /** Greet whoever is standing close. */
+  talk() {
+    if (this.driving || !this.life.walkers.some((w) => Math.hypot(w.x - this.pos.x, w.z - this.pos.z) < 3)) return;
+    const lines = ["سڵاو! بەخێربێی بۆ زاخۆ", "پردی دەلال زۆر جوانە، بڕۆ بیبینە", "چۆنی برا؟ کارەکان باشن؟", "کەبابی بازاڕ تاقی بکەوە"];
+    this.job.say("💬 " + lines[Math.floor(Math.random() * lines.length)]);
+  }
   jump() {
     if (this.vy === 0) { this.vy = 4.5; this.sound.beep(220, 420, 0.12); }
   }
@@ -150,7 +165,7 @@ export class Game {
     const len = Math.min(1, Math.hypot(ix, iy));
     if (this.paused) {
       this.sound.drive(null);
-      this.updateCamera(5.5, 1.6);
+      this.updateCamera(3.8, 1.6);
       this.draw();
       this.onFrame();
       this.raf = requestAnimationFrame(this.frame);
@@ -166,6 +181,7 @@ export class Game {
     }
     if (car) {
       car.drive(dt, iy, ix);
+      if (this.braking) car.speed *= Math.exp(-4 * dt);
       this.pos = { x: car.x, z: car.z };
       this.y = groundAt(car.x, car.z);
       this.vy = 0;
@@ -198,10 +214,15 @@ export class Game {
       else if (Math.abs(car.speed) > 10 && this.life.drivers.some((d) => hit(d.car.x, d.car.z, 2.8))) this.police.alarm(2);
     }
     this.police.update(dt, this.pos);
+    if (this.radio && (this.beat -= dt) <= 0) {
+      this.beat = 0.36;
+      const tune = [392, 440, 494, 440, 392, 330, 392, 294];
+      this.sound.beep(tune[this.note++ % tune.length], undefined, 0.3);
+    }
     if (this.police.level && (this.siren -= dt) <= 0) { this.siren = 0.9; this.sound.beep(650, 950, 0.45); }
     this.player.root.position.set(this.pos.x, this.y, this.pos.z);
     this.player.root.rotation.y = this.heading;
-    this.updateCamera(car ? 9 : 5.5, car ? 2.4 : 1.6);
+    this.updateCamera(car ? 8 : 3.8, car ? 2.3 : 1.6);
     this.world.update(this.pos.x, this.pos.z);
     const a = ((this.hour - 6) / 24) * Math.PI * 2;
     this.sun.position.set(this.pos.x - Math.cos(a) * 140, this.y + Math.max(20, Math.sin(a) * 160), this.pos.z + 60);

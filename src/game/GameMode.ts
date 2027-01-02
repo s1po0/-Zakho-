@@ -11,6 +11,7 @@
 import * as THREE from "three";
 import { getBuildings, getRoads, surfaceY } from "../scene/core";
 import { LANDMARKS } from "../data/landmarks";
+import { ModelLibrary, U, type ModelInstance } from "./models";
 
 export type GameAction = "interact" | "car" | "horn";
 
@@ -97,6 +98,29 @@ const obbs: OBB[] = [];
       }
   }
 })();
+
+/** Is a point inside any building footprint (XZ), with an optional margin? */
+function pointInBuilding(x: number, z: number, margin = 0.008): boolean {
+  const cx = Math.floor(x / OBB_CELL);
+  const cz = Math.floor(z / OBB_CELL);
+  for (let gx = cx - 1; gx <= cx + 1; gx++) {
+    for (let gz = cz - 1; gz <= cz + 1; gz++) {
+      const arr = obbGrid.get(gx + "," + gz);
+      if (!arr) continue;
+      for (const idx of arr) {
+        const o = obbs[idx];
+        const dx = x - o.x;
+        const dz = z - o.z;
+        const cr = Math.cos(o.rot);
+        const sr = Math.sin(o.rot);
+        const lx = dx * cr - dz * sr;
+        const lz = dx * sr + dz * cr;
+        if (Math.abs(lx) <= o.hw + margin && Math.abs(lz) <= o.hd + margin) return true;
+      }
+    }
+  }
+  return false;
+}
 
 /** Push a circle (x,z,r) out of nearby oriented building boxes. */
 function resolveCircle(p: { x: number; z: number }, r: number) {
@@ -219,6 +243,7 @@ interface PersonRig {
   legR: THREE.Mesh;
   armL: THREE.Mesh;
   armR: THREE.Mesh;
+  model?: ModelInstance;
 }
 
 function makePerson(shirt: number, pants: number, seed: number, scale = 1): PersonRig {
@@ -273,6 +298,7 @@ interface CarRig {
   root: THREE.Group;
   wheels: THREE.Mesh[];
   steers: THREE.Mesh[];
+  siren?: [THREE.MeshStandardMaterial, THREE.MeshStandardMaterial];
 }
 
 function makeCar(color: number, police = false): CarRig {
@@ -312,24 +338,30 @@ function makeCar(color: number, police = false): CarRig {
       if (sz > 0) steers.push(w);
     }
   }
+  let siren: [THREE.MeshStandardMaterial, THREE.MeshStandardMaterial] | undefined;
   if (police) {
-    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.005, 0.008), new THREE.MeshStandardMaterial({ color: 0x1d3f8f, emissive: 0x2f6bff, emissiveIntensity: 1.4 }));
+    const blue = new THREE.MeshStandardMaterial({ color: 0x1d3f8f, emissive: 0x2f6bff, emissiveIntensity: 1.4 });
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.005, 0.008), blue);
     bar.position.set(0, 0.037, -0.002);
     root.add(bar);
-    const bar2 = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.005, 0.008), new THREE.MeshStandardMaterial({ color: 0x8f1d1d, emissive: 0xff3b30, emissiveIntensity: 1.4 }));
+    const red = new THREE.MeshStandardMaterial({ color: 0x8f1d1d, emissive: 0xff3b30, emissiveIntensity: 1.4 });
+    const bar2 = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.005, 0.008), red);
     bar2.position.set(0, 0.037, 0.004);
     root.add(bar2);
+    siren = [blue, red];
     const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.027, 0.006, 0.04), new THREE.MeshStandardMaterial({ color: 0xf2f0e8, roughness: 0.5 }));
     stripe.position.y = 0.017;
     root.add(stripe);
     body.renderOrder = 1;
   }
-  return { root, wheels, steers };
+  return { root, wheels, steers, siren };
 }
 
 // ------------------------------------------------------------------ runtime types
 interface HeroCar {
   rig: CarRig;
+  model?: ModelInstance;
+  sirenBar?: THREE.Group;
   x: number;
   z: number;
   heading: number;
@@ -339,6 +371,9 @@ interface HeroCar {
   seg?: RoadSeg;
   t?: number;
   dir?: number;
+  stuck?: number;
+  reverse?: number;
+  flank?: number;
 }
 interface Npc {
   rig: PersonRig;
@@ -393,6 +428,15 @@ const SHOP_NAMES = [
   "Pirtûkxane",
 ];
 
+const TALK_LINES = [
+  "سلاو! بەخێربێیت بۆ زاخۆ",
+  "ئەمڕۆ بازاڕ زۆر قەرەباڵغە…",
+  "تەکسییەکەت زۆر جوانە!",
+  "لە پەرا دەلالەوە ڕووبار خۆشە",
+  "چایەک لە چایخانەی دەلال بدۆزەوە",
+  "ڕێگای بێدار لەم لاوەیە",
+];
+
 // ------------------------------------------------------------------ controller
 export class GameMode {
   private opts: Opts;
@@ -400,8 +444,10 @@ export class GameMode {
   private keys = new Set<string>();
   private touch = { x: 0, y: 0 };
   private camYaw = 0.6;
+  private camPitch = 0.1;
   private dragId = -1;
   private lastPX = 0;
+  private lastPY = 0;
 
   private player!: PersonRig;
   private px = 0;
@@ -431,15 +477,24 @@ export class GameMode {
   private ac: AudioContext | null = null;
   private disposed = false;
   private rnd = rng(99173);
+  private models = new ModelLibrary();
+  /** True once the real CC0 GLB models have replaced the placeholder boxes. */
+  modelsReady = false;
+  private closeCamera = true;
+  private radioOn = false;
+  private radioTimer = 0;
+  private radioStep = 0;
   private objective = "Explore Zakho — follow the brass rings";
   private deliveryTarget: THREE.Vector3 | null = null;
   private boardPos = new THREE.Vector3();
 
   constructor(opts: Opts) {
     this.opts = opts;
+    this.baseFov = opts.camera.fov;
     this.group.name = "zakho-game";
     opts.scene.add(this.group);
     this.buildWorld();
+    void this.loadRealModels();
     this.bindInput();
     this.updateCamera(1); // snap straight into the elevated chase framing
     this.pushHud(true);
@@ -637,27 +692,129 @@ export class GameMode {
     const bRing = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.012, 10, 44), this.beaconMat);
     bRing.rotation.x = Math.PI / 2;
     bRing.position.y = 0.06;
-    const bBeam = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.09, 0.8, 18, 1, true), new THREE.MeshBasicMaterial({ color: 0x8ff09a, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }));
-    bBeam.position.y = 0.42;
+    const bBeam = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.05, 0.26, 18, 1, true), new THREE.MeshBasicMaterial({ color: 0x8ff09a, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }));
+    bBeam.position.y = 0.15;
     const bGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.04), new THREE.MeshStandardMaterial({ color: 0xb6ffc2, emissive: 0x4fd06a, emissiveIntensity: 1.4 }));
-    bGem.position.y = 0.78;
+    bGem.position.y = 0.32;
     this.beacon.add(bRing, bBeam, bGem);
     this.beacon.visible = false;
     this.beacon.scale.setScalar(0.72);
     this.group.add(this.beacon);
   }
 
+  // ------------------------------------------------------------ real GLB models
+  private async loadRealModels() {
+    try {
+      await this.models.loadAll();
+      if (this.disposed) return;
+      // Match the atlas' stylised rig sizes (see makePerson/makeCar) so camera,
+      // checkpoints and interactions keep working; meshes/anims are the real GLBs.
+      this.swapPerson(this.player, "man-with-a-beard", 0.092);
+      const people: Array<[string, number]> = [
+        ["blonde-woman", 0.088],
+        ["boy-with-a-cap", 0.072],
+        ["man-with-a-beard", 0.092],
+        ["police-officer", 0.09],
+      ];
+      this.npcs.forEach((n, i) => this.swapPerson(n.rig, people[i % people.length][0], people[i % people.length][1]));
+      const cars = ["city-taxi", "family-car", "hatchback", "luxury-suv"];
+      let ci = 0;
+      for (const c of this.cars) {
+        this.swapCar(c, c.police ? "police-car-with-lights" : cars[ci++ % cars.length]);
+      }
+      this.addStreetProps();
+      this.modelsReady = true;
+      this.pushHud(true);
+    } catch (e) {
+      console.warn("Zakho GLB models unavailable, keeping procedural actors", e);
+    }
+  }
+
+  private swapPerson(rig: PersonRig, name: string, fit = 0.09) {
+    const inst = this.models.create(name, { fit });
+    for (const child of [...rig.root.children]) rig.root.remove(child);
+    rig.root.add(inst.root);
+    rig.model = inst;
+  }
+
+  private swapCar(c: HeroCar, name: string) {
+    const inst = this.models.create(name, { fit: name === "hatchback" ? 0.05 : 0.058, fitAxis: "length" });
+    for (const child of [...c.rig.root.children]) c.rig.root.remove(child);
+    c.rig.root.add(inst.root);
+    c.model = inst;
+    if (name === "city-taxi") {
+      // roof taxi sign, warm brass glow
+      const sign = new THREE.Mesh(
+        new THREE.BoxGeometry(0.005, 0.0025, 0.002),
+        new THREE.MeshStandardMaterial({ color: 0xffe2a6, emissive: 0xffc46b, emissiveIntensity: 1.1 })
+      );
+      sign.position.set(0, 0.028, 0);
+      c.rig.root.add(sign);
+    }
+    if (c.police) {
+      // alternating red/blue light bar above the real police car
+      const bar = new THREE.Group();
+      const blue = new THREE.MeshStandardMaterial({ color: 0x2050b0, emissive: 0x3068ff, emissiveIntensity: 2 });
+      const red = new THREE.MeshStandardMaterial({ color: 0xb02020, emissive: 0xff3b30, emissiveIntensity: 2 });
+      const b1 = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.0025, 0.003), blue);
+      b1.position.x = -0.003;
+      const b2 = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.0025, 0.003), red);
+      b2.position.x = 0.003;
+      bar.add(b1, b2, new THREE.Mesh(
+        new THREE.BoxGeometry(0.011, 0.001, 0.004),
+        new THREE.MeshStandardMaterial({ color: 0x222428, roughness: 0.5 })
+      ));
+      bar.position.set(0, 0.027, 0);
+      c.rig.root.add(bar);
+      c.sirenBar = bar;
+    }
+  }
+
+  private spinWheels(c: HeroCar, speed: number, dt: number, steer = 0) {
+    if (c.model) {
+      for (const w of c.model.wheels) w.rotation.x += (speed * dt) / (U * 0.35);
+      for (const w of c.model.frontWheels) w.rotation.y = (w.userData.baseRotY as number ?? 0) + steer * 0.35;
+    } else {
+      for (const w of c.rig.wheels) w.rotation.x += speed * dt * 6;
+      if (steer) for (const w of c.rig.steers) w.rotation.y = steer * 0.4;
+    }
+  }
+
+  /** A few real CC0 market stalls and street benches around the bazaar. */
+  private addStreetProps() {
+    const places: Array<{ x: number; z: number; name: string; fit: number }> = [];
+    for (const s of this.shops.slice(0, 6)) {
+      places.push({ x: s.pos.x + 0.045, z: s.pos.z + 0.03, name: "green-market-stall", fit: 0.12 });
+    }
+    for (let i = 0; i < 6; i++) {
+      const s = this.shops[(i * 2 + 1) % Math.max(1, this.shops.length)];
+      if (!s) break;
+      places.push({ x: s.pos.x - 0.055, z: s.pos.z - 0.02, name: "city-bench", fit: 0.045 });
+    }
+    for (const p of places) {
+      const prop = this.models.create(p.name, { fit: p.fit });
+      prop.root.position.set(p.x, surfaceY(p.x, p.z), p.z);
+      prop.root.rotation.y = this.rnd() * Math.PI * 2;
+      this.group.add(prop.root);
+    }
+  }
+
   // ------------------------------------------------------------ input
   private onKeyDown = (e: KeyboardEvent) => {
     if (this.disposed) return;
     const code = e.code;
-    if (["KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].includes(code)) {
+    if (["KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space", "KeyC", "KeyT"].includes(code)) {
       e.preventDefault();
     }
     if (!e.repeat) {
       if (code === "KeyE") this.action("interact");
       if (code === "KeyF") this.action("car");
       if (code === "KeyH") this.action("horn");
+      if (code === "KeyC") this.closeCamera = !this.closeCamera;
+      if (code === "KeyT") {
+        this.radioOn = !this.radioOn;
+        this.toast(this.radioOn ? "📻 ڕادیۆ کرایەوە — Radio on" : "📻 ڕادیۆ وەستا — Radio off", 1.8);
+      }
     }
     this.keys.add(code);
   };
@@ -674,12 +831,16 @@ export class GameMode {
     if (this.dragId !== -1) return;
     this.dragId = e.pointerId;
     this.lastPX = e.clientX;
+    this.lastPY = e.clientY;
   };
   private onPointerMove = (e: PointerEvent) => {
     if (e.pointerId !== this.dragId) return;
     const dx = e.clientX - this.lastPX;
+    const dy = e.clientY - this.lastPY;
     this.lastPX = e.clientX;
+    this.lastPY = e.clientY;
     this.camYaw -= dx * 0.0052;
+    this.camPitch = Math.max(-0.28, Math.min(0.62, this.camPitch + dy * 0.0038));
   };
   private onPointerUp = (e: PointerEvent) => {
     if (e.pointerId === this.dragId) this.dragId = -1;
@@ -699,6 +860,18 @@ export class GameMode {
   setTouchMove(x: number, y: number) {
     this.touch.x = x;
     this.touch.y = y;
+  }
+
+  /** Debug / demo helper: raise a wanted level and pursue in a car. */
+  startPursuit() {
+    if (!this.activeCar) {
+      const car = this.cars.find((c) => !c.police);
+      if (car) this.enterCar(car);
+    }
+    this.stats.stars = 2;
+    this.starTimer = 0;
+    this.decayTimer = 0;
+    this.pushHud(true);
   }
 
   /** React action buttons / keyboard edge actions. */
@@ -730,6 +903,20 @@ export class GameMode {
       return;
     }
     if (a === "interact") {
+      // talk to a nearby person (inspired by ڕاست هەڕە)
+      let nearest: Npc | null = null;
+      let nd = 0.16;
+      for (const n of this.npcs) {
+        if (n.knocked > 0) continue;
+        const d = Math.hypot(n.x - this.px, n.z - this.pz);
+        if (d < nd) { nd = d; nearest = n; }
+      }
+      if (nearest) {
+        const line = TALK_LINES[Math.floor(this.rnd() * TALK_LINES.length)];
+        this.toast(`💬 ${line}`, 3.2);
+        this.beep(420, 0.07, "sine", 0.035, 600);
+        return;
+      }
       // shops first
       let shop: Shop | null = null;
       let sd = 0.13;
@@ -870,10 +1057,27 @@ export class GameMode {
       mz /= ml;
     }
 
+    // skeletal animation for real CC0 characters
+    this.player.model?.mixer?.update(dt);
+    for (const n of this.npcs) n.rig.model?.mixer?.update(dt);
+
+    if (this.radioOn) {
+      this.radioTimer += dt;
+      if (this.radioTimer > 0.36) {
+        this.radioTimer = 0;
+        const melody = [392, 440, 523, 587, 523, 440, 392, 330, 392, 523, 659, 587];
+        const f = melody[this.radioStep++ % melody.length];
+        this.beep(f, 0.26, "triangle", 0.016);
+      }
+    }
+
     if (this.activeCar) this.updateActiveCar(dt, mx, mz);
     else this.updateOnFoot(dt, mx, mz);
 
-    this.updateTraffic(dt);
+    this.updateTraffic(dt, t);
+    if (this.stats.stars > 0 && Math.floor(t * 2.5) !== Math.floor((t - dt) * 2.5)) {
+      this.beep(720, 0.08, "square", 0.012, 980);
+    }
     this.updateNpcs(dt, t);
     this.updateCollectibles(dt, t);
     this.updateParticles(dt);
@@ -931,13 +1135,18 @@ export class GameMode {
       this.walkPhase += dt * (running ? 13 : 8.5);
     }
     const rig = this.player;
-    rig.root.position.set(this.px, surfaceY(this.px, this.pz) + (moving ? Math.abs(Math.sin(this.walkPhase)) * 0.004 : 0), this.pz);
+    const bob = rig.model ? 0 : (moving ? Math.abs(Math.sin(this.walkPhase)) * 0.004 : 0);
+    rig.root.position.set(this.px, surfaceY(this.px, this.pz) + bob, this.pz);
     rig.root.rotation.y = this.pHeading;
-    const sw = moving ? Math.sin(this.walkPhase) * 0.55 : 0;
-    rig.legL.rotation.x = sw;
-    rig.legR.rotation.x = -sw;
-    rig.armL.rotation.x = -sw * 0.7;
-    rig.armR.rotation.x = sw * 0.7;
+    if (rig.model) {
+      this.models.play(rig.model, moving ? (running ? "sprint" : "walk") : "idle", running ? 1.15 : 1);
+    } else {
+      const sw = moving ? Math.sin(this.walkPhase) * 0.55 : 0;
+      rig.legL.rotation.x = sw;
+      rig.legR.rotation.x = -sw;
+      rig.armL.rotation.x = -sw * 0.7;
+      rig.armR.rotation.x = sw * 0.7;
+    }
     this.footRing.position.set(this.px, surfaceY(this.px, this.pz) + 0.014, this.pz);
     this.footRing.scale.setScalar(1 + Math.sin(performance.now() / 300) * 0.08);
 
@@ -952,6 +1161,7 @@ export class GameMode {
     const c = this.activeCar!;
     const throttle = mz; // +1 W
     const steer = mx; // +1 D
+    const handbrake = this.keys.has("Space");
     if (throttle > 0.1) c.speed += 0.5 * dt;
     else if (throttle < -0.1) {
       if (c.speed > 0.05) c.speed -= 0.9 * dt;
@@ -960,8 +1170,9 @@ export class GameMode {
       c.speed *= Math.exp(-1.9 * dt);
       if (Math.abs(c.speed) < 0.004) c.speed = 0;
     }
+    if (handbrake) c.speed *= Math.exp(-2.6 * dt);
     c.speed = Math.max(-0.26, Math.min(0.6, c.speed));
-    const steerPower = Math.max(0.18, Math.min(1, Math.abs(c.speed) / 0.16));
+    const steerPower = Math.max(0.18, Math.min(1, Math.abs(c.speed) / 0.16)) * (handbrake ? 1.55 : 1);
     c.heading += steer * 2.0 * steerPower * dt * (c.speed >= 0 ? 1 : -1);
     c.x += Math.sin(c.heading) * c.speed * dt;
     c.z += Math.cos(c.heading) * c.speed * dt;
@@ -996,8 +1207,7 @@ export class GameMode {
     const y = surfaceY(c.x, c.z);
     c.rig.root.position.set(c.x, y, c.z);
     c.rig.root.rotation.y = c.heading;
-    for (const w of c.rig.wheels) w.rotation.x += c.speed * dt * 6;
-    for (const w of c.rig.steers) w.rotation.y = steer * 0.4;
+    this.spinWheels(c, c.speed, dt, steer);
     this.camYaw = lerpAngle(this.camYaw, c.heading + Math.PI, 1 - Math.exp(-4.5 * dt));
   }
 
@@ -1010,50 +1220,126 @@ export class GameMode {
     this.pushHud(true);
   }
 
-  private updateTraffic(dt: number) {
+  /**
+   * Police pursuit: predictive intercept, road-assisted steering, two-car
+   * flanking, obstacle-aware acceleration and stuck recovery.
+   */
+  private updatePursuit(c: HeroCar, player: HeroCar, idx: number, dt: number) {
+    const dist = Math.hypot(player.x - c.x, player.z - c.z);
+    const maxSpeed = Math.min(0.56, 0.34 + this.stats.stars * 0.075);
+    const speed = dist > 3.2 ? maxSpeed : Math.max(0.14, maxSpeed * (dist / 3.2));
+
+    // lead the target by estimated time to intercept
+    const lead = Math.min(1.6, dist / Math.max(maxSpeed, 0.1));
+    let tx = player.x + Math.sin(player.heading) * player.speed * lead;
+    let tz = player.z + Math.cos(player.heading) * player.speed * lead;
+    // second cruiser swings wide to cut off the escape lane
+    if (idx === 1 && dist > 1.2) {
+      const side = c.flank ?? 1;
+      tx += Math.cos(player.heading) * 0.85 * side;
+      tz -= Math.sin(player.heading) * 0.85 * side;
+    }
+    let goal = Math.atan2(tx - c.x, tz - c.z);
+
+    // when far from the player, prefer the real street direction over driving
+    // through blocks: blend only if the road roughly heads toward the intercept
+    if (dist > 2.4) {
+      const near = nearestRoad(c.x, c.z, 1.2);
+      if (near) {
+        const s = near.seg;
+        const forward = Math.hypot(s.bx - tx, s.az - tz) <= Math.hypot(s.ax - tx, s.az - tz)
+          ? Math.atan2(s.bx - s.ax, s.bz - s.az)
+          : Math.atan2(s.ax - s.bx, s.az - s.bz);
+        if (Math.abs(wrapAngle(forward - goal)) < 1.25) {
+          goal = lerpAngle(goal, forward, 0.65);
+        }
+      }
+    }
+
+    if ((c.reverse ?? 0) > 0) {
+      c.reverse = (c.reverse ?? 0) - dt;
+      c.speed = -Math.min(0.22, speed);
+      c.heading = lerpAngle(c.heading, goal + 1.1, 1 - Math.exp(-4 * dt));
+    } else {
+      c.speed += (speed - c.speed) * Math.min(1, dt * 3.2);
+      c.heading = lerpAngle(c.heading, goal, 1 - Math.exp(-(2.6 + this.stats.stars * 0.25) * dt));
+    }
+
+    const desiredX = c.x + Math.sin(c.heading) * c.speed * dt;
+    const desiredZ = c.z + Math.cos(c.heading) * c.speed * dt;
+    const desiredMove = Math.hypot(desiredX - c.x, desiredZ - c.z);
+    const p = { x: desiredX, z: desiredZ };
+    resolveCircle(p, 0.052);
+    const actualMove = Math.hypot(p.x - c.x, p.z - c.z);
+    if (Math.abs(c.speed) > 0.12 && actualMove < desiredMove * 0.25) {
+      c.stuck = (c.stuck ?? 0) + dt;
+      if (c.stuck > 0.35) {
+        c.reverse = 0.75;
+        c.stuck = 0;
+        c.flank = -(c.flank ?? 1);
+      }
+    } else {
+      c.stuck = 0;
+    }
+    c.x = Math.max(-42.6, Math.min(42.6, p.x));
+    c.z = Math.max(-30.4, Math.min(30.4, p.z));
+    c.seg = undefined;
+  }
+
+  private updateTraffic(dt: number, t: number) {
+    let pi = 0;
     for (const c of this.cars) {
       if (!c.police) continue;
+      const idx = pi++;
       if (this.stats.stars > 0 && this.activeCar) {
-        // chase the player
-        const tx = this.activeCar.x;
-        const tz = this.activeCar.z;
-        const target = Math.atan2(tx - c.x, tz - c.z);
-        c.heading = lerpAngle(c.heading, target, 1 - Math.exp(-2.4 * dt));
-        c.speed = 0.32;
-        c.x += Math.sin(c.heading) * c.speed * dt;
-        c.z += Math.cos(c.heading) * c.speed * dt;
-        const p = { x: c.x, z: c.z };
-        resolveCircle(p, 0.05);
-        c.x = p.x;
-        c.z = p.z;
-      } else if (c.seg) {
-        // patrol along its road segment
-        const s = c.seg;
-        const L = Math.hypot(s.bx - s.ax, s.bz - s.az) || 1;
-        c.t = (c.t ?? 0) + ((c.dir ?? 1) * 0.13 * dt) / L;
-        if ((c.t ?? 0) >= 1 || (c.t ?? 0) <= 0) {
-          const endX = (c.t ?? 0) >= 1 ? s.bx : s.ax;
-          const endZ = (c.t ?? 0) >= 1 ? s.bz : s.az;
-          const near = nearestRoad(endX, endZ, 0.5);
-          if (near) {
-            c.seg = near.seg;
-            c.t = 0;
-            c.dir = 1;
-            c.heading = near.ang;
-          } else {
-            c.dir = -(c.dir ?? 1);
-            c.t = Math.max(0, Math.min(1, c.t ?? 0));
-          }
-        } else {
-          const tt = c.t ?? 0;
-          c.x = s.ax + (s.bx - s.ax) * tt;
-          c.z = s.az + (s.bz - s.az) * tt;
-          c.heading = Math.atan2(s.bx - s.ax, s.bz - s.az);
+        this.updatePursuit(c, this.activeCar, idx, dt);
+      } else {
+        if (!c.seg) {
+          const near = nearestRoad(c.x, c.z, 3);
+          if (near) { c.seg = near.seg; c.t = 0; c.dir = 1; }
         }
+        if (c.seg) {
+          // patrol along its road segment
+          const s = c.seg;
+          const L = Math.hypot(s.bx - s.ax, s.bz - s.az) || 1;
+          c.t = (c.t ?? 0) + ((c.dir ?? 1) * 0.13 * dt) / L;
+          if ((c.t ?? 0) >= 1 || (c.t ?? 0) <= 0) {
+            const endX = (c.t ?? 0) >= 1 ? s.bx : s.ax;
+            const endZ = (c.t ?? 0) >= 1 ? s.bz : s.az;
+            const near = nearestRoad(endX, endZ, 0.5);
+            if (near) {
+              c.seg = near.seg;
+              c.t = 0;
+              c.dir = 1;
+              c.heading = near.ang;
+            } else {
+              c.dir = -(c.dir ?? 1);
+              c.t = Math.max(0, Math.min(1, c.t ?? 0));
+            }
+          } else {
+            const tt = c.t ?? 0;
+            c.x = s.ax + (s.bx - s.ax) * tt;
+            c.z = s.az + (s.bz - s.az) * tt;
+            c.heading = Math.atan2(s.bx - s.ax, s.bz - s.az);
+          }
+        }
+        c.speed *= Math.exp(-3 * dt);
+      }
+      // alternating red / blue light bar
+      const chase = this.stats.stars > 0 && !!this.activeCar;
+      const flash = Math.sin(t * (chase ? 16 : 5) + idx * 1.7);
+      if (c.rig.siren) {
+        c.rig.siren[0].emissiveIntensity = chase ? (flash > 0 ? 3.4 : 0.2) : 0.85;
+        c.rig.siren[1].emissiveIntensity = chase ? (flash <= 0 ? 3.4 : 0.2) : 0.85;
+      }
+      if (c.sirenBar) {
+        const m = c.sirenBar.children;
+        ((m[0] as THREE.Mesh).material as THREE.MeshStandardMaterial).emissiveIntensity = chase ? (flash > 0 ? 3.6 : 0.15) : 0.8;
+        ((m[1] as THREE.Mesh).material as THREE.MeshStandardMaterial).emissiveIntensity = chase ? (flash <= 0 ? 3.6 : 0.15) : 0.8;
       }
       c.rig.root.position.set(c.x, surfaceY(c.x, c.z), c.z);
       c.rig.root.rotation.y = c.heading;
-      for (const w of c.rig.wheels) w.rotation.x += c.speed * dt * 6;
+      this.spinWheels(c, c.speed, dt);
     }
   }
 
@@ -1088,12 +1374,17 @@ export class GameMode {
         n.heading = Math.atan2(s.bx - s.ax, s.bz - s.az) + (n.dir < 0 ? Math.PI : 0);
       }
       n.phase += dt * 7;
-      const sw = Math.sin(n.phase) * 0.5;
-      n.rig.legL.rotation.x = sw;
-      n.rig.legR.rotation.x = -sw;
-      n.rig.armL.rotation.x = -sw * 0.6;
-      n.rig.armR.rotation.x = sw * 0.6;
-      n.rig.root.position.set(n.x, surfaceY(n.x, n.z) + Math.abs(Math.sin(n.phase)) * 0.003, n.z);
+      if (n.rig.model) {
+        this.models.play(n.rig.model, "walk", 0.85 + n.speed * 4);
+      } else {
+        const sw = Math.sin(n.phase) * 0.5;
+        n.rig.legL.rotation.x = sw;
+        n.rig.legR.rotation.x = -sw;
+        n.rig.armL.rotation.x = -sw * 0.6;
+        n.rig.armR.rotation.x = sw * 0.6;
+      }
+      const bob = n.rig.model ? 0 : Math.abs(Math.sin(n.phase)) * 0.003;
+      n.rig.root.position.set(n.x, surfaceY(n.x, n.z) + bob, n.z);
       n.rig.root.rotation.y = n.heading;
       void t;
     }
@@ -1195,23 +1486,72 @@ export class GameMode {
 
   private updateCamera(dt: number) {
     const cam = this.opts.camera;
-    let tx: number, ty: number, tz: number;
-    let lx: number, ly: number, lz: number;
-    // Elevated mini-map chase framing: above the rooflines so the whole
-    // miniature block, its markers and the tiny actor read clearly.
+    // GTA-feeling FOV: a bit wider overall, stretching with driving speed
+    const fovTarget = this.baseFov + 4 + (this.closeCamera ? (this.activeCar ? Math.min(12, Math.abs(this.activeCar.speed) * 24) : 0) : 0);
+    if (Math.abs(cam.fov - fovTarget) > 0.05) {
+      cam.fov += (fovTarget - cam.fov) * Math.min(1, dt * 3.5);
+      cam.updateProjectionMatrix();
+    }
     const ax = this.activeCar ? this.activeCar.x : this.px;
     const az = this.activeCar ? this.activeCar.z : this.pz;
-    const yaw = this.activeCar ? this.activeCar.heading + Math.PI : this.camYaw;
-    const back = 1.35;
-    const up = 1.8;
-    tx = ax + Math.sin(yaw) * back;
-    tz = az + Math.cos(yaw) * back;
     const gy = surfaceY(ax, az);
-    ty = gy + up;
-    lx = ax;
-    lz = az;
-    ly = gy + 0.03;
+    const yaw = this.activeCar ? this.activeCar.heading + Math.PI : this.camYaw;
+    const cp = Math.cos(this.camPitch), sp = Math.sin(this.camPitch);
+    let tx: number, ty: number, tz: number;
+    let lx: number, ly: number, lz: number;
+    if (this.closeCamera) {
+      // GTA-style third person: ~1-2 body-heights behind, over the shoulder.
+      // Actor scale here: person ≈ 0.092 u tall, car ≈ 0.058 u long.
+      const back = this.activeCar ? 0.13 : 0.1;
+      const up = this.activeCar ? 0.042 : 0.03;
+      tx = ax + Math.sin(yaw) * back * cp;
+      tz = az + Math.cos(yaw) * back * cp;
+      ty = gy + up + sp * back * 0.6;
+      if (this.activeCar) {
+        // look down the road, not at the bonnet
+        lx = ax + Math.sin(this.activeCar.heading) * 0.1;
+        lz = az + Math.cos(this.activeCar.heading) * 0.1;
+        ly = gy + 0.016;
+      } else {
+        // over the right shoulder: camera leans right, aim stays ahead
+        const rx = Math.cos(this.camYaw), rz = -Math.sin(this.camYaw);
+        tx += rx * 0.008;
+        tz += rz * 0.008;
+        lx = ax + rx * 0.003 + Math.sin(this.camYaw + Math.PI) * 0.05;
+        lz = az + rz * 0.003 + Math.cos(this.camYaw + Math.PI) * 0.05;
+        ly = gy + 0.02;
+      }
+    } else {
+      // elevated overview for orientation (toggle back with C)
+      const back = 1.35;
+      const up = 1.8;
+      tx = ax + Math.sin(yaw) * back;
+      tz = az + Math.cos(yaw) * back;
+      ty = gy + up;
+      lx = ax;
+      lz = az;
+      ly = gy + 0.03;
+    }
+    // boom occlusion: if a wall stands between the actor and the camera,
+    // pull the boom in so the view never ends up inside a building.
+    // Sample from the ACTOR (not the look target, which may sit past a wall).
+    const boomSteps = 10;
+    let boomT = 1;
+    for (let s = 3; s <= boomSteps; s++) {
+      const f = s / boomSteps;
+      if (pointInBuilding(ax + (tx - ax) * f, az + (tz - az) * f, 0.004)) {
+        boomT = Math.max(0.35, (s - 1) / boomSteps);
+        break;
+      }
+    }
+    if (boomT < 1) {
+      tx = ax + (tx - ax) * boomT;
+      tz = az + (tz - az) * boomT;
+      ty = ly + (ty - ly) * boomT;
+    }
+    ty = Math.max(ty, surfaceY(tx, tz) + 0.012);
     if (this.heroMarker) {
+      this.heroMarker.visible = !this.closeCamera;
       this.heroMarker.position.set(ax, gy, az);
       const gem = this.heroMarker.getObjectByName("gem");
       if (gem) {
@@ -1229,6 +1569,7 @@ export class GameMode {
     cam.lookAt(this.lookTarget);
   }
   private lookTarget = new THREE.Vector3(0, 0.05, 0);
+  private baseFov = 55;
 
   // ------------------------------------------------------------ HUD
   private pushHud(force: boolean) {
@@ -1284,6 +1625,8 @@ export class GameMode {
 
   dispose() {
     this.disposed = true;
+    this.opts.camera.fov = this.baseFov;
+    this.opts.camera.updateProjectionMatrix();
     window.removeEventListener("keydown", this.onKeyDown);
     window.removeEventListener("keyup", this.onKeyUp);
     window.removeEventListener("blur", this.onBlur);

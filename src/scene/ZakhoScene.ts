@@ -10,6 +10,10 @@ import { BASE_Y, M2U, surfaceY, groundY, getRivers, lonLatToM, clamp, lerp, rive
 import { buildTerrain } from "./terrain";
 import { buildCity, type CityParts } from "./city";
 import { buildLandmarks } from "./landmarks";
+import { batchStatics, type BatchStats } from "./batch";
+import { createZakhoEnvironment, tuneEnvMapIntensity, type EnvironmentSet } from "./ibl";
+import { WaterReflections } from "./reflections";
+import { ZakhoPostFX } from "./postfx";
 import { makeCloudShadowTexture } from "./textures";
 import { GameMode, type GameHudState, type GameAction } from "../game/GameMode";
 
@@ -81,6 +85,8 @@ const DUSK: Look = {
 
 const AZ_HOME_DEG = 26;
 const POLAR_HOME_DEG = 56;
+const DAY_RAY_DIR = new THREE.Vector3(-0.45, 0.48, -0.75).normalize();
+const DUSK_RAY_DIR = new THREE.Vector3(-0.62, 0.2, -0.75).normalize();
 
 export interface SceneOptions {
   onReady?: () => void;
@@ -149,6 +155,10 @@ export class ZakhoScene {
   private homePose = { pos: new THREE.Vector3(), target: new THREE.Vector3() };
   private delalAz = 0.6;
   private game: GameMode | null = null;
+  private landmarkBatch: BatchStats = { meshesBefore: 0, meshesAfter: 0, batches: 0 };
+  private env: EnvironmentSet;
+  private reflections: WaterReflections;
+  private postfx: ZakhoPostFX;
 
   constructor(container: HTMLElement, opts: SceneOptions = {}) {
     this.container = container;
@@ -240,6 +250,7 @@ export class ZakhoScene {
     this.scene.add(city.group);
 
     const lms = buildLandmarks();
+    this.landmarkBatch = batchStatics(lms.group);
     this.anchors = lms.anchors;
     this.groundPts = lms.ground;
     this.scene.add(lms.group);
@@ -285,6 +296,20 @@ export class ZakhoScene {
     this.ring.renderOrder = 3;
     this.scene.add(this.ring);
 
+    // image-based lighting: prefilter the day and dusk sky into PMREM env maps
+    this.env = createZakhoEnvironment(renderer);
+    this.scene.environment = this.env.day;
+    this.scene.environmentIntensity = 0.72;
+    tuneEnvMapIntensity(this.scene);
+    this.city.materials.water.envMapIntensity = 1.45;
+    const waterMesh = this.city.group.getObjectByName("khabur") as THREE.Mesh;
+    this.reflections = new WaterReflections(
+      this.scene,
+      waterMesh,
+      this.city.materials.water,
+      coarse ? 384 : 512
+    );
+
     // river label anchor (near the middle of the town, just upstream of Pira Delal)
     this.setRiverAnchor();
     // view Pira Delal from along the river so its long arched face is seen
@@ -292,10 +317,15 @@ export class ZakhoScene {
     this.applyLook(0);
 
     // ------------------------------------------------------------ sizing / loop
+    this.postfx = new ZakhoPostFX(renderer, this.scene, this.camera, this.width, this.height);
+    if (this.reduced) this.postfx.setEnabled(false);
+
     this.ro = new ResizeObserver(() => this.resize());
     this.ro.observe(container);
     this.resize(true);
     document.addEventListener("visibilitychange", this.onVisibility);
+    // debug / screenshot bridge
+    (window as unknown as { __zakho?: ZakhoScene }).__zakho = this;
     this.clock.start();
     this.raf = requestAnimationFrame(this.loop);
   }
@@ -325,6 +355,7 @@ export class ZakhoScene {
     this.width = w;
     this.height = h;
     this.renderer.setSize(w, h, false);
+    this.postfx?.setSize(w, h);
     this.camera.aspect = w / h;
     // widen the home framing on tall, narrow screens
     const aspect = w / h;
@@ -373,12 +404,14 @@ export class ZakhoScene {
     // close third-person camera needs a near plane that does not clip the actor
     this.camera.near = 0.02;
     this.camera.updateProjectionMatrix();
+    this.postfx.reset();
     this.game = new GameMode({
       scene: this.scene,
       camera: this.camera,
       canvas: this.renderer.domElement,
       onHud,
     });
+    tuneEnvMapIntensity(this.scene);
     // test / debug bridge (also handy for console exploration)
     (window as unknown as { __zakhoGame?: GameMode }).__zakhoGame = this.game;
   }
@@ -388,6 +421,7 @@ export class ZakhoScene {
     this.game = null;
     this.camera.near = 0.25;
     this.camera.updateProjectionMatrix();
+    this.postfx.reset();
     this.controls.enabled = true;
     this.controls.autoRotate = this.autoRotate && !this.reduced;
   }
@@ -582,6 +616,10 @@ export class ZakhoScene {
     this.fill.intensity = lerp(DAY.fill, DUSK.fill, t);
 
     this.renderer.toneMappingExposure = lerp(DAY.exposure, DUSK.exposure, t);
+    // IBL crossfade: pick the matching prefiltered sky, with a gentle dip at the swap
+    this.scene.environment = t > 0.5 ? this.env.dusk : this.env.day;
+    const swapDip = 1 - 0.16 * Math.exp(-Math.pow((t - 0.5) * 9, 2));
+    this.scene.environmentIntensity = lerp(0.72, 0.58, t) * swapDip;
 
     const m = this.city.materials;
     m.buildings.emissiveIntensity = lerp(DAY.buildingGlow, DUSK.buildingGlow, t);
@@ -590,6 +628,8 @@ export class ZakhoScene {
     m.lampGlow.opacity = lerp(DAY.spriteGlow, DUSK.spriteGlow, t);
     m.water.color.lerpColors(DAY.waterColor, DUSK.waterColor, t);
     m.water.emissiveIntensity = lerp(DAY.waterEmissive, DUSK.waterEmissive, t);
+    this.reflections?.setMood(t);
+    this.postfx?.setMood(t);
     this.ringMat.opacity = lerp(0.9, 0.95, t);
   }
 
@@ -736,9 +776,13 @@ export class ZakhoScene {
     this.cloudTex.offset.y = (this.time * 0.0016) % 1;
 
     this.city.update(dt * flow, this.time);
+    this.reflections?.setTime(this.time);
     this.updateRing(this.time);
     this.camera.updateMatrixWorld();
-    this.renderer.render(this.scene, this.camera);
+    // low warm sun direction over the foothills drives the volumetric shafts
+    this.tmpVec.copy(DAY_RAY_DIR).lerp(DUSK_RAY_DIR, this.duskT).normalize();
+    this.postfx.setSun(this.tmpVec, this.camera);
+    this.postfx.render(dt);
     this.updateLabels();
 
     if (!this.readyFired) {
@@ -767,6 +811,9 @@ export class ZakhoScene {
         mm.dispose();
       }
     });
+    this.postfx?.dispose();
+    this.reflections?.dispose();
+    this.env?.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentElement === this.container) {
       this.container.removeChild(this.renderer.domElement);
@@ -786,6 +833,15 @@ export class ZakhoScene {
   /** Landmark anchors in world space, for external tools / debugging. */
   get anchorList() {
     return LANDMARKS.map((l) => ({ id: l.id, anchor: this.anchors.get(l.id) ?? null }));
+  }
+
+  /** Instancing and renderer stats for diagnostics / verification. */
+  get stats() {
+    return {
+      landmarkBatch: this.landmarkBatch,
+      calls: this.renderer.info.render.calls,
+      triangles: this.renderer.info.render.triangles,
+    };
   }
 }
 

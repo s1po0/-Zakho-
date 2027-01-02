@@ -92,7 +92,9 @@ export class Life {
       advance(w, speed * dt);
       const p = place(w, w.seg.w / 2 + (w.flee ? 2.5 : 0.7));
       w.x = p.x; w.z = p.z; w.phase += dt * speed * 2.6;
-      w.rig.walk(w.phase, w.flee ? 0.9 : 0.5);
+      // skinned people cost a draw call each: only the nearby ones are shown
+      w.rig.root.visible = Math.hypot(p.x - px, p.z - pz) < 70;
+      if (w.rig.root.visible) w.rig.walk(w.phase, w.flee ? 0.9 : 0.5);
       w.rig.root.position.set(p.x, groundAt(p.x, p.z), p.z);
       w.rig.root.rotation.y = p.h;
       if (Math.hypot(p.x - px, p.z - pz) > 180) { const a = spawn(px, pz, 60); if (a) Object.assign(w, a); }

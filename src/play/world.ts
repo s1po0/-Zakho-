@@ -2,6 +2,7 @@
 import * as THREE from "three";
 import { M2U, H_BASE, elevationAtM, riverDistM, getBuildings, getRoads, getRivers } from "../scene/core";
 
+import { model } from "./models";
 import { nearBridge, bridgeY, buildBridge, buildShops, BAZAAR, type Shop } from "./landmarks";
 
 export const CHUNK = 250;
@@ -181,6 +182,44 @@ function trees(data: Cell | undefined) {
   });
 }
 
+/** Street lamps, riverside benches and bazaar stalls, instanced per chunk. */
+function props(data: Cell | undefined) {
+  const spots: Record<string, THREE.Matrix4[]> = { "modern-street-lamp": [], "city-bench": [], "green-market-stall": [] };
+  const o = new THREE.Object3D();
+  const beside = (name: string, s: Seg, off: number, side: number) => {
+    const dx = s.bx - s.ax, dz = s.bz - s.az, l = Math.hypot(dx, dz) || 1;
+    const x = s.ax - (dz / l) * off * side, z = s.az + (dx / l) * off * side;
+    if (onRoad(x, z) || insideBuilding(x, deckY(x, z) + 1, z) || riverDistM(x, -z) < RIVER_W + 2) return;
+    o.position.set(x, terrainY(x, z), z);
+    o.rotation.y = Math.atan2((dz / l) * side, (-dx / l) * side);
+    o.updateMatrix();
+    spots[name].push(o.matrix.clone());
+  };
+  (data?.segs ?? []).forEach((s, i) => {
+    if (i % 8 === 1) beside("modern-street-lamp", s, s.w / 2 + 0.8, i % 16 < 8 ? 1 : -1);
+    if (i % 6 === 3 && s.w <= 10 && Math.hypot(s.ax - BAZAAR.x, s.az - BAZAAR.z) < 220) beside("green-market-stall", s, s.w / 2 + 2, 1);
+  });
+  (data?.water ?? []).forEach((s, i) => { if (i % 5 === 2) beside("city-bench", s, RIVER_W + 9, i % 2 ? 1 : -1); });
+  const size: Record<string, number> = { "modern-street-lamp": 5, "city-bench": 1.1, "green-market-stall": 2.6 };
+  const out: THREE.InstancedMesh[] = [];
+  for (const [name, list] of Object.entries(spots)) {
+    if (!list.length) continue;
+    const { root } = model(name, size[name]);
+    root.updateMatrixWorld(true);
+    root.traverse((n) => {
+      const part = n as THREE.Mesh;
+      if (!part.isMesh) return;
+      const m = new THREE.InstancedMesh(part.geometry, part.material, list.length);
+      const at = new THREE.Matrix4();
+      list.forEach((spot, i) => m.setMatrixAt(i, at.multiplyMatrices(spot, part.matrixWorld)));
+      m.castShadow = true;
+      m.computeBoundingSphere();
+      out.push(m);
+    });
+  }
+  return out;
+}
+
 /** Noise texture so bare ground reads as earth and grass. */
 function grainTexture() {
   const c = document.createElement("canvas");
@@ -310,7 +349,7 @@ export class World {
     // shops are created once per cell and reused when the chunk reloads
     if (data && !data.shopsBuilt) { data.shopsBuilt = true; shops(data); }
     if (data?.water.length) g.add(water.mesh(this.waterMat));
-    g.add(ground.mesh(this.groundMat), flat.mesh(this.flatMat), ...trees(data), tanks(data), ...buildShops(data?.shops ?? []));
+    g.add(ground.mesh(this.groundMat), flat.mesh(this.flatMat), ...trees(data), ...props(data), tanks(data), ...buildShops(data?.shops ?? []));
     const w = walls.mesh(this.wallMat);
     w.castShadow = true;
     g.add(w);
