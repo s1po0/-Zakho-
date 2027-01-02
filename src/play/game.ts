@@ -7,8 +7,9 @@ import { Life } from "./life";
 import { Delivery } from "./mission";
 import { Sound } from "./sound";
 import { skyEnvironment } from "./sky";
+import { Water } from "./water";
 import { BAZAAR, BRIDGE_VIEW } from "./landmarks";
-import { World, groundAt, nearestRoad, collide, inWater, insideBuilding } from "./world";
+import { World, groundAt, nearestRoad, collide, inWater, insideBuilding, waterLevel } from "./world";
 
 export interface Input { x: number; y: number; run: boolean }
 
@@ -25,6 +26,7 @@ export class Game {
   fps = 60;
   cars: Car[] = [];
   life: Life;
+  private water!: Water;
   private actors = new Instancer(this.scene);
   job: Delivery;
   sound = new Sound();
@@ -59,7 +61,8 @@ export class Game {
     this.scene.environment = skyEnvironment(this.renderer).texture;
     this.scene.add(this.hemi, this.sun, this.sun.target);
 
-    this.world = new World(radius);
+    this.water = new Water(mobile ? 0.3 : 0.5);
+    this.world = new World(radius, this.water.material);
     const sx = META.delal.x, sz = -META.delal.y + 80;
     const road = nearestRoad(sx, sz);
     this.pos = road ? { x: road.x, z: road.z } : { x: sx, z: sz };
@@ -191,6 +194,7 @@ export class Game {
 
   private draw() {
     this.actors.sync();
+    this.water.render(this.renderer, this.scene, this.camera, waterLevel(this.pos.x, this.pos.z), this.last / 1000);
     this.renderer.render(this.scene, this.camera);
   }
 
@@ -223,6 +227,7 @@ export class Game {
   dispose() {
     cancelAnimationFrame(this.raf);
     this.sound.dispose();
+    this.water.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();
   }

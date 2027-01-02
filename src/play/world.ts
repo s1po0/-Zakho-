@@ -58,6 +58,18 @@ export const groundAt = (x: number, z: number) => bridgeY(x, z) ?? (onRoad(x, z)
 /** Deep water blocks movement unless a road (bridge) crosses it. */
 export const inWater = (x: number, z: number) => riverDistM(x, -z) < RIVER_W - 2 && !onRoad(x, z) && bridgeY(x, z) === null;
 
+/** Height of the river surface near a point, or null when no water is in range. */
+export function waterLevel(x: number, z: number) {
+  let best = 450, y: number | null = null;
+  for (let i = -2; i <= 2; i++)
+    for (let j = -2; j <= 2; j++)
+      for (const s of cells.get(key(ci(x) + i, ci(z) + j))?.water ?? []) {
+        const d = segDist(s, x, z).d;
+        if (d < best) { best = d; y = deckY(s.ax, s.az) - 1.6; }
+      }
+  return y;
+}
+
 export const roadsAround = (x: number, z: number) => near(x, z, (c) => c.segs);
 
 /** Push a circle out of nearby buildings. Returns true on contact. */
@@ -249,14 +261,14 @@ export class World {
   private wallMat = new THREE.MeshStandardMaterial({ vertexColors: true, map: windowTexture(), emissiveMap: glowTexture(), emissive: "#ffb45e", emissiveIntensity: 0, side: THREE.DoubleSide });
   private groundMat = new THREE.MeshStandardMaterial({ vertexColors: true, map: grainTexture(), side: THREE.DoubleSide });
   private flatMat = new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide });
-  constructor(private radius: number) {
+  constructor(private radius: number, private waterMat: THREE.Material) {
     index();
     this.group.add(buildBridge());
   }
 
   private build(cx: number, cz: number) {
     const g = new THREE.Group();
-    const ground = new Soup(), flat = new Soup(), walls = new Soup(), c = new THREE.Color();
+    const ground = new Soup(), flat = new Soup(), water = new Soup(), walls = new Soup(), c = new THREE.Color();
     const N = 25, st = CHUNK / N;
     for (let i = 0; i < N; i++)
       for (let j = 0; j < N; j++) {
@@ -266,13 +278,13 @@ export class World {
         ground.quad([[x, terrainY(x, z), z], [x, terrainY(x, z + st), z + st], [x + st, terrainY(x + st, z + st), z + st], [x + st, terrainY(x + st, z), z]], c, 2, 2);
       }
     const data = cells.get(key(cx, cz));
-    const ribbon = (s: Seg, y: (x: number, z: number) => number, color: string) => {
+    const ribbon = (s: Seg, y: (x: number, z: number) => number, color: string, into = flat) => {
       const dx = s.bx - s.ax, dz = s.bz - s.az, l = Math.hypot(dx, dz) || 1;
       const ox = (-dz / l) * s.w / 2, oz = (dx / l) * s.w / 2;
       const v = (x: number, z: number) => [x, y(x, z), z];
-      flat.quad([v(s.ax + ox, s.az + oz), v(s.bx + ox, s.bz + oz), v(s.bx - ox, s.bz - oz), v(s.ax - ox, s.az - oz)], c.set(color));
+      into.quad([v(s.ax + ox, s.az + oz), v(s.bx + ox, s.bz + oz), v(s.bx - ox, s.bz - oz), v(s.ax - ox, s.az - oz)], c.set(color));
     };
-    for (const s of data?.water ?? []) ribbon(s, (x, z) => deckY(x, z) - 1.6, "#2f7f8c");
+    for (const s of data?.water ?? []) ribbon(s, (x, z) => deckY(x, z) - 1.6, "#2f7f8c", water);
     for (const s of data?.segs ?? []) ribbon(s, (x, z) => deckY(x, z) + 0.08 + s.w * 0.005, s.w >= 8 ? "#4a4a4d" : "#6a655f");
     for (const b of data?.boxes ?? []) {
       const co = Math.cos(b.rot), si = Math.sin(b.rot);
@@ -289,6 +301,7 @@ export class World {
     }
     // shops are created once per cell and reused when the chunk reloads
     if (data && !data.shopsBuilt) { data.shopsBuilt = true; shops(data); }
+    if (data?.water.length) g.add(water.mesh(this.waterMat));
     g.add(ground.mesh(this.groundMat), flat.mesh(this.flatMat), ...trees(data), tanks(data), ...buildShops(data?.shops ?? []));
     const w = walls.mesh(this.wallMat);
     w.castShadow = true;
