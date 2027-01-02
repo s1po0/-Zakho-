@@ -6,6 +6,7 @@ import { M2U, H_BASE, elevationAtM, riverDistM, getBuildings, getRoads, getRiver
 import { MODEL_B64 } from "../game/modelsData";
 
 import { model } from "./models";
+import { SOIL, GRASS } from "./groundTextures";
 import { nearBridge, bridgeY, buildBridge, buildShops, BAZAAR, type Shop } from "./landmarks";
 
 export const CHUNK = 250;
@@ -426,36 +427,6 @@ function props(data: Cell | undefined) {
   return out;
 }
 
-/** Neutral earth/grass grain; vertex colours still determine the land use. */
-function grainTexture() {
-  const c = document.createElement("canvas");
-  c.width = c.height = 256;
-  const g = c.getContext("2d")!;
-  g.fillStyle = "#f2f2e9";
-  g.fillRect(0, 0, 256, 256);
-  let seed = 7;
-  const r = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  for (let i = 0; i < 3200; i++) {
-    const dark = r() > 0.48;
-    g.fillStyle = dark ? `rgba(45,55,25,${0.04 + r() * 0.12})` : `rgba(255,250,220,${0.04 + r() * 0.12})`;
-    g.fillRect(r() * 256, r() * 256, 1 + r() * 3, 1 + r() * 2);
-  }
-  for (let i = 0; i < 24; i++) {
-    const x = r() * 256, y = r() * 256, radius = 12 + r() * 38;
-    const patch = g.createRadialGradient(x, y, 0, x, y, radius);
-    patch.addColorStop(0, r() > 0.5 ? "rgba(70,85,35,0.10)" : "rgba(110,85,45,0.09)");
-    patch.addColorStop(1, "rgba(0,0,0,0)");
-    g.fillStyle = patch;
-    g.beginPath(); g.ellipse(x, y, radius, radius * 0.65, r() * Math.PI, 0, Math.PI * 2); g.fill();
-  }
-  const t = new THREE.CanvasTexture(c);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 4;
-  return t;
-}
-const GRAIN = grainTexture();
-
 const tankGeo = new THREE.CylinderGeometry(0.7, 0.7, 1.3, 8).translate(0, 0.65, 0);
 const tankMat = new THREE.MeshStandardMaterial({ color: "#d9dde0" });
 
@@ -498,6 +469,8 @@ class Soup {
     g.setAttribute("position", new THREE.Float32BufferAttribute(this.pos, 3));
     g.setAttribute("color", new THREE.Float32BufferAttribute(this.col, 3));
     g.setAttribute("uv", new THREE.Float32BufferAttribute(this.uv, 2));
+    const uv = g.getAttribute("uv");
+    if (uv) g.setAttribute("uv1", uv); // AO uses the second UV channel in Three.js
     g.computeVertexNormals();
     const m = new THREE.Mesh(g, mat);
     m.receiveShadow = true;
@@ -515,7 +488,16 @@ export class World {
   private palmRequested = false;
   private alive = true;
   private wallMat = new THREE.MeshStandardMaterial({ vertexColors: true, map: FACADE.map, emissiveMap: FACADE.emissive, emissive: "#ffb45e", emissiveIntensity: 0, roughness: 0.88, metalness: 0, side: THREE.DoubleSide });
-  private groundMat = new THREE.MeshStandardMaterial({ vertexColors: true, map: GRAIN, roughness: 0.98, metalness: 0, side: THREE.DoubleSide });
+  private groundMat = new THREE.MeshStandardMaterial({
+    vertexColors: true, map: SOIL.map, normalMap: SOIL.normalMap, normalScale: new THREE.Vector2(0.7, 0.7),
+    aoMap: SOIL.arm, roughnessMap: SOIL.arm, metalnessMap: SOIL.arm, aoMapIntensity: 0.65,
+    roughness: 1, metalness: 0, side: THREE.DoubleSide,
+  });
+  private grassMat = new THREE.MeshStandardMaterial({
+    vertexColors: true, map: GRASS.map, normalMap: GRASS.normalMap, normalScale: new THREE.Vector2(0.55, 0.55),
+    aoMap: GRASS.arm, roughnessMap: GRASS.arm, metalnessMap: GRASS.arm, aoMapIntensity: 0.55,
+    roughness: 1, metalness: 0, side: THREE.DoubleSide,
+  });
   private roadMat = new THREE.MeshStandardMaterial({ vertexColors: true, map: ASPHALT, bumpMap: ASPHALT, bumpScale: 0.06, roughness: 0.96, metalness: 0, side: THREE.DoubleSide });
   private roofMat = new THREE.MeshStandardMaterial({ vertexColors: true, map: ROOF, roughness: 0.96, metalness: 0, side: THREE.DoubleSide });
   private flatMat = new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide });
@@ -562,14 +544,16 @@ export class World {
 
   private build(cx: number, cz: number) {
     const g = new THREE.Group();
-    const ground = new Soup(), flat = new Soup(), roads = new Soup(), roofs = new Soup(), water = new Soup(), walls = new Soup(), c = new THREE.Color();
+    const ground = new Soup(), grass = new Soup(), flat = new Soup(), roads = new Soup(), roofs = new Soup(), water = new Soup(), walls = new Soup(), c = new THREE.Color();
     const N = 25, st = CHUNK / N;
     for (let i = 0; i < N; i++)
       for (let j = 0; j < N; j++) {
         const x = cx * CHUNK + i * st, z = cz * CHUNK + j * st;
         const d = riverDistM(x + st / 2, -(z + st / 2));
-        c.set(d < RIVER_W + 8 ? "#7c8a55" : (i * 7 + j * 13 + cx + cz) % 5 ? "#b3a078" : "#a89670");
-        ground.quad([[x, terrainY(x, z), z], [x, terrainY(x, z + st), z + st], [x + st, terrainY(x + st, z + st), z + st], [x + st, terrainY(x + st, z), z]], c, 2, 2);
+        const patch = ((i * 13 + j * 7 + cx * 3 + cz * 5) % 19 + 19) % 19;
+        const isGrass = d < RIVER_W + 10 || patch === 0;
+        c.set(isGrass ? "#e8eee0" : "#eee5d7");
+        (isGrass ? grass : ground).quad([[x, terrainY(x, z), z], [x, terrainY(x, z + st), z + st], [x + st, terrainY(x + st, z + st), z + st], [x + st, terrainY(x + st, z), z]], c, 5, 5);
       }
     const data = cells.get(key(cx, cz));
     const ribbon = (s: Seg, y: (x: number, z: number) => number, color: string, soup: Soup) => {
@@ -596,7 +580,7 @@ export class World {
     // shops are created once per cell and reused when the chunk reloads
     if (data && !data.shopsBuilt) { data.shopsBuilt = true; shops(data); }
     if (data?.water.length) g.add(water.mesh(this.waterMat));
-    g.add(ground.mesh(this.groundMat), flat.mesh(this.flatMat), roads.mesh(this.roadMat), roofs.mesh(this.roofMat), ...trees(data, this.palm), ...props(data), tanks(data), ...buildShops(data?.shops ?? []));
+    g.add(ground.mesh(this.groundMat), grass.mesh(this.grassMat), flat.mesh(this.flatMat), roads.mesh(this.roadMat), roofs.mesh(this.roofMat), ...trees(data, this.palm), ...props(data), tanks(data), ...buildShops(data?.shops ?? []));
     const w = walls.mesh(this.wallMat);
     w.castShadow = true;
     g.add(w);
